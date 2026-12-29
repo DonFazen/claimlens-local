@@ -47,7 +47,10 @@
       ask: 'Which study or expert is this? Can you find the original?',
       patterns: [
         /\b(?:stud(?:y|ies)|research(?:ers)?|scientists?|experts?|doctors?|reports?|insiders?)\b[^.,;]{0,20}\b(?:sa(?:y|ys|id)|show(?:s|ed|n)?|pro(?:ve|ves|ved|ven)|f(?:ind|inds|ound)|confirm(?:s|ed)?|claim(?:s|ed)?|warn(?:s|ed)?|suggest(?:s|ed)?|reveal(?:s|ed)?|agree[sd]?|discover(?:s|ed)?)\b/i,
-        /\baccording to (?:\w+ )?(?:experts|sources|studies|scientists|research|reports|doctors)\b/i,
+        // Rivers have sources and officials do many things, so these need a verb of speaking right after them,
+        // or after a few words such as "close to the company".
+        /\b(?:(?<!\bopen[ -])sources?|officials?)(?: (?:close to|familiar with|inside|within|in|at|from)(?: [\w'’-]+){1,5}?)?(?: (?:have|has|had|also|now|later))? (?:sa(?:y|ys|id)|t(?:ell|ells|old)|report(?:s|ed)?|claim(?:s|ed)?|confirm(?:s|ed)?|warn(?:s|ed)?|suggest(?:s|ed)?|reveal(?:s|ed)?)\b/i,
+        /\baccording to (?:\w+ )?(?:experts|sources|officials|studies|scientists|research|reports|doctors)\b/i,
         /\b(?:scientifically proven|reportedly|allegedly|it is said|people are saying|I heard)\b/i
       ]
     },

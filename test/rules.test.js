@@ -24,8 +24,17 @@ const CASES = {
     ]
   },
   'vague-source': {
-    yes: ['New research proves it works', 'Experts warn against it', 'According to health experts, it is safe', 'It is scientifically proven'],
-    no: ['She studies law', 'The Earth is flat', 'He wrote a report on Monday']
+    yes: [
+      'New research proves it works', 'Experts warn against it', 'According to health experts, it is safe', 'It is scientifically proven',
+      'According to sources, the deal is done', 'According to officials, the bridge is safe',
+      'Sources say the deal is done', 'Officials said the bridge is safe', 'A source told the paper that the shop will close',
+      'Sources close to the company say it will close', 'City officials have confirmed the plan', 'Local sources reported delays'
+    ],
+    no: [
+      'She studies law', 'The Earth is flat', 'He wrote a report on Monday',
+      'The river has two sources', 'The river has two sources and visitors say it is cold', 'Officials opened the bridge',
+      'The official language is French', 'Open source claims a large share of the market'
+    ]
   },
   cause: {
     yes: [
