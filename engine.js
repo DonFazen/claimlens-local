@@ -62,8 +62,20 @@
     return sentences.map(sentence => sentence.trim()).filter(Boolean);
   }
 
+  // A web link without the punctuation after it. Brackets inside the link belong to it.
+  const WEB_LINK = String.raw`\b(?:https?:\/\/|www\.)(?:\([^\s()]*\)|\S)*?(?=[)\]"”’'.,;:!?…]*(?:\s|$))`;
+  // A link goes together with the brackets around it and the space or comma before it.
+  const LINK = new RegExp(String.raw`[\s,]{0,3}(?:\(${WEB_LINK}\)|\[${WEB_LINK}\]|${WEB_LINK})`, 'gi');
+  // An @name or a hashtag. "#1" is a number, not a hashtag.
+  const TAG = String.raw`(?:@[\p{L}\p{N}_]+(?:[.@-][\p{L}\p{N}_]+)*|#(?=[\p{N}_]*\p{L})[\p{L}\p{N}_]+)`;
+  // Opening quotes, brackets and bullets, together with any tags among them.
+  const LEADING = new RegExp(String.raw`^(?:[\s"“‘'(\[•*-]|${TAG}[,:]?(?=\s|$))+`, 'u');
+  const TRAILING_TAGS = new RegExp(String.raw`(?:[\s,;:–—-]{1,5}${TAG})+(?=[.!?…"”’']*$)`, 'u');
+  const INNER_HASHTAG = /(^|[\s"“‘'(\[])#(?=[\p{N}_]*\p{L})/gu;
+
   function cleanClaim(sentence) {
-    const text = sentence.replace(/^[\s"“‘'(\[•*-]+/, '').replace(/[\s"”’')\]]+$/, '');
+    const text = sentence.replace(LINK, '').replace(LEADING, '').replace(TRAILING_TAGS, '')
+      .replace(/[\s"”’')\]]+$/, '').replace(INNER_HASHTAG, '$1');
     return ABBREVIATION.test(text) ? text : text.replace(/[.…]+$/, '');
   }
 
