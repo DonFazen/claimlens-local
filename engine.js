@@ -63,7 +63,8 @@
   }
 
   // A web link without the punctuation after it. Brackets inside the link belong to it.
-  const WEB_LINK = String.raw`\b(?:https?:\/\/|www\.)(?:\([^\s()]*\)|\S)*?(?=[)\]"”’'.,;:!?…]*(?:\s|$))`;
+  // Each character can match in only one way, or a link with many brackets would hang the page.
+  const WEB_LINK = String.raw`\b(?:https?:\/\/|www\.)(?:\([^\s()]*\)|\((?![^\s()]*\))|[^\s(])*?(?=[)\]"”’'.,;:!?…]*(?:\s|$))`;
   // A link goes together with the brackets around it and the space or comma before it.
   const LINK = new RegExp(String.raw`[\s,]{0,3}(?:\(${WEB_LINK}\)|\[${WEB_LINK}\]|${WEB_LINK})`, 'gi');
   // An @name or a hashtag. "#1" is a number, not a hashtag.

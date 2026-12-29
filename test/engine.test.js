@@ -71,6 +71,12 @@ test('leaves @names, hashtags and links out of claims and search words', () => {
   assert.deepEqual(claimsIn('The bridge closed, https://example.com, on Monday'), ['The bridge closed, on Monday']);
 });
 
+// Each pair of brackets used to double the time, so 40 of them would never finish.
+test('reads a link with many brackets without hanging', () => {
+  const { claims } = extractClaims(`(https://a.com/${'()'.repeat(40)}x The bridge closed today.`);
+  assert.deepEqual(claims.map(claim => claim.text), ['The bridge closed today']);
+});
+
 test('keeps the word of a hashtag inside a sentence', () => {
   const [claim] = extractClaims('The #vaccine was approved').claims;
   assert.equal(claim.text, 'The vaccine was approved');
