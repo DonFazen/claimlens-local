@@ -211,3 +211,50 @@ test('missing report hash falls back to home and shows a clear message', () => {
   assert.equal(app.location.hash, '#home');
   assert.match(app.element('#toast').textContent, /no longer available/i);
 });
+
+test('text in another writing system gets a message and no report', () => {
+  for (const text of ['新研究證明咖啡有效。', 'Новое исследование доказало пользу кофе. Врачи это подтвердили.']) {
+    const app = loadApp();
+    app.element('#claimInput').value = text;
+    app.element('#analyzeBtn').listeners.click();
+    assert.match(app.element('#toast').textContent, /only works with English/);
+    assert.equal(app.element('#report').classList.contains('active-view'), false);
+    assert.equal(app.storage.size, 0);
+    assert.equal(app.document.activeElement, app.element('#claimInput'));
+  }
+});
+
+test('another language in Latin letters opens with a note that is still there when the report is reopened', () => {
+  const app = loadApp();
+  app.element('#claimInput').value = 'Los precios subieron. El banco actuó ayer.';
+  app.element('#analyzeBtn').listeners.click();
+  assert.equal(app.element('#report').classList.contains('active-view'), true);
+  assert.match(app.element('#reportNotes').innerHTML, /only work for English/);
+
+  const [saved] = JSON.parse(app.storage.get('claimlens-local-history'));
+  const later = loadApp();
+  later.storage.set('claimlens-local-history', JSON.stringify([saved]));
+  later.navigateToHash(`#report=${saved.id}`);
+  assert.match(later.element('#reportNotes').innerHTML, /only work for English/);
+});
+
+test('a report saved before the language check still opens', () => {
+  const app = loadApp();
+  app.element('#claimInput').value = example;
+  app.element('#analyzeBtn').listeners.click();
+  const [{ notEnglish, ...older }] = JSON.parse(app.storage.get('claimlens-local-history'));
+  const later = loadApp();
+  later.storage.set('claimlens-local-history', JSON.stringify([older]));
+  later.navigateToHash(`#report=${older.id}`);
+  assert.match(later.element('#claimsList').innerHTML, /reading room/);
+  assert.doesNotMatch(later.element('#reportNotes').innerHTML, /English/);
+});
+
+test('English text gets no language note', () => {
+  const app = loadApp();
+  for (const text of [example, 'José García said the café in São Paulo is closed.']) {
+    app.element('#claimInput').value = text;
+    app.element('#analyzeBtn').listeners.click();
+    assert.doesNotMatch(app.element('#reportNotes').innerHTML, /English/);
+  }
+});

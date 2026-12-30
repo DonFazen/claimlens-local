@@ -1,4 +1,4 @@
-const { extractClaims, claimStatus, searchLinks, webAddress, toMarkdown, RULES, RELATIONSHIPS } = ClaimLensEngine;
+const { extractClaims, notEnglish, claimStatus, searchLinks, webAddress, toMarkdown, RULES, RELATIONSHIPS } = ClaimLensEngine;
 
 const $ = selector => document.querySelector(selector);
 const $$ = selector => [...document.querySelectorAll(selector)];
@@ -158,6 +158,7 @@ function renderReport() {
 
   const notes = [];
   if (current.isDemo) notes.push('This is an example. The sources are made up to show how a report works.');
+  if (current.notEnglish) notes.push('This text does not look like English. The warning signs only work for English, so a claim without one may still need checking.');
   if (current.pressure) notes.push('This post pushes you to share it. Check it first.');
   if (current.skipped) notes.push(`This is a long text, so ${current.skipped} more ${current.skipped === 1 ? 'sentence is' : 'sentences are'} not listed. Paste it in parts to see the rest.`);
   $('#reportNotes').innerHTML = notes.map(note => `<div class="demo-flag">${note}</div>`).join('')
@@ -225,11 +226,14 @@ function analyze() {
   if (webAddress(text) && !/\s/.test(text)) { showToast("ClaimLens can't open links. Paste the text of the post."); $('#claimInput').focus(); return; }
   if (sourceUrl && !webAddress(sourceUrl)) { showToast('The link must start with http:// or https://'); $('#sourceUrl').focus(); return; }
 
+  const language = notEnglish(text);
+  if (language === 'other-script') { showToast('ClaimLens only works with English text.'); $('#claimInput').focus(); return; }
+
   const isDemo = text === DEMO_TEXT;
   const result = isDemo ? { claims: structuredClone(DEMO_CLAIMS), skipped: 0, pressure: false } : extractClaims(text);
   if (!result.claims.length) { showToast('No claims found. Paste at least one full sentence.'); return; }
 
-  const report = { id: Date.now().toString(36), title: text.slice(0, 80), date: new Date().toISOString(), sourceUrl: webAddress(sourceUrl), isDemo, ...result };
+  const report = { id: Date.now().toString(36), title: text.slice(0, 80), date: new Date().toISOString(), sourceUrl: webAddress(sourceUrl), isDemo, notEnglish: Boolean(language), ...result };
   saveReport(report);
   openReport(report);
 }
