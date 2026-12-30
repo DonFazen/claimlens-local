@@ -46,7 +46,7 @@ npm test
 ## Limits
 
 - The rules match wording, not meaning. They miss some claims and flag some harmless sentences. Accuracy has not been measured.
-- It reads English text only.
+- It reads English text only. It says so when a text looks like another language, but it can miss this in a short text.
 - It cannot read a web page from its address. Paste the text instead.
 - Opening a search link sends the search words to that site. The page also loads fonts from Google Fonts.
 - Reports are saved in one browser only. If browser storage is unavailable or full, you can still edit and copy the current report, but it may not appear in History.

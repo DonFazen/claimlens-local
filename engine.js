@@ -128,6 +128,58 @@
     return topic.size ? [...topic.values()].join(' ') : words.slice(0, 6).join(' ');
   }
 
+  const toSet = words => new Set(words.split(' '));
+
+  // Common English words that few other languages use.
+  const ENGLISH = toSet('the and of to with that this it are be been have has you they we his her their our will would can could should not but if from by or what when who how why your about after more than because says said');
+
+  // A few very common words of other languages, one line each. Words that are also English, such as "die" and "son", are left out.
+  const NOT_ENGLISH = toSet([
+    'el los las del una que por para como pero está fue y', // Spanish
+    'os da dos uma não ao pelo foi são também', // Portuguese
+    'le les des une et est dans qui sur avec pas', // French
+    'il gli di che della sono più è', // Italian
+    'der das dem ein eine und ist sind nicht mit auf von wird', // German
+    'het een en zijn niet voor op ook heeft', // Dutch
+    'och att det som är av inte ikke og er', // Swedish, Danish and Norwegian
+    'yang dan di dengan untuk ini itu tidak akan', // Indonesian and Malay
+    've bir bu için ile çok daha', // Turkish
+    'na nie się że jest są jak', // Polish
+    'la de un se' // Several
+  ].join(' '));
+  // English words that keep their accents.
+  const ACCENTED_ENGLISH = toSet('café cafés résumé résumés naïve fiancé fiancée cliché clichés décor façade jalapeño jalapeños déjà à');
+
+  // Small words inside a name, such as "Banco de la Nación" and "Ludwig van der Berg".
+  const NAME_PARTICLES = /(?<=\p{Lu}[\p{L}'’-]{0,30})(?:\s(?:de|del|della|di|da|do|dos|das|du|des|la|las|los|el|le|van|von|der|den|y|e|et|und|en)){1,3}(?=\s\p{Lu})/gu;
+  // From this many words on, English text has at least a few of the common words.
+  const LONG_TEXT = 20;
+
+  // Returns 'other-script' or 'other-language' when the text does not look like English, or '' when it does.
+  // Short texts give few clues, so when in doubt the answer is ''.
+  function notEnglish(text) {
+    // Some posts use bold or italic look-alike letters. NFKC turns them back into plain ones.
+    const plain = text.normalize('NFKC').replace(LINK, ' ').replace(new RegExp(TAG, 'gu'), ' ');
+    const count = pattern => (plain.match(pattern) || []).length;
+    const latin = count(/\p{Script=Latin}/gu);
+    // One of these characters says about as much as three letters.
+    const dense = count(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu);
+    if (count(/\p{L}/gu) - latin + dense * 2 > latin) return 'other-script';
+
+    const all = wordsIn(plain).filter(word => /\p{L}/u.test(word));
+    const english = all.filter(word => ENGLISH.has(word.toLowerCase().replace(/['’].*$/, ''))).length;
+    const other = wordsIn(plain.replace(NAME_PARTICLES, ' ')).filter((word, i, words) => {
+      // A capital can start a name, such as "Los Angeles" or "El Niño", or be an abbreviation, such as "UN".
+      if (/^\p{Lu}/u.test(word) && (/^\p{Lu}{2}/u.test(word) || !/^\p{Ll}/u.test(words[i + 1] || ''))) return false;
+      const key = word.toLowerCase();
+      return NOT_ENGLISH.has(key) || (word === key && /[^\p{ASCII}’]/u.test(word) && !ACCENTED_ENGLISH.has(key));
+    }).length;
+    // A post that is half English is not flagged, so the other words must clearly win.
+    const looksOther = other >= 2 && other > english * 2;
+    const lacksEnglish = all.length >= LONG_TEXT && english < all.length * 0.03;
+    return looksOther || lacksEnglish ? 'other-language' : '';
+  }
+
   function extractClaims(text) {
     const seen = new Set();
     const candidates = splitSentences(text)
@@ -197,7 +249,7 @@
     return lines.join('\n');
   }
 
-  const api = { extractClaims, splitSentences, findFlags, keywords, claimStatus, searchLinks, webAddress, toMarkdown, RULES, RELATIONSHIPS, MAX_CLAIMS };
+  const api = { extractClaims, notEnglish, splitSentences, findFlags, keywords, claimStatus, searchLinks, webAddress, toMarkdown, RULES, RELATIONSHIPS, MAX_CLAIMS };
   if (isNode) module.exports = api;
   else root.ClaimLensEngine = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);
