@@ -100,6 +100,13 @@
 
     <section id="history" class="view simple-view">
       <div class="simple-head"><h1>History</h1><p>Your last 12 reports, saved only in this browser.</p></div>
+      <div class="backup">
+        <button type="button" class="share-btn" id="backupBtn">Download backup</button>
+        <button type="button" class="share-btn" id="restoreBtn">Restore a backup</button>
+        <input type="file" id="backupFile" accept=".json,application/json" hidden>
+        <p>When your History is full, a new report replaces the last one in the list. A backup is a file with all your reports. Anyone who has it can read them. Restoring adds reports and never removes any.</p>
+        <p id="restoreNote" role="status"></p>
+      </div>
       <div id="historyList" class="history-list"></div>
     </section>
 
