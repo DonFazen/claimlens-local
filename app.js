@@ -1,4 +1,4 @@
-const { extractClaims, notEnglish, findMatches, claimStatus, searchLinks, webAddress, toMarkdown, RULES, RELATIONSHIPS } = ClaimLensEngine;
+const { extractClaims, notEnglish, findMatches, claimStatus, searchLinks, webAddress, toMarkdown, toLinkData, fromLinkData, RULES, RELATIONSHIPS } = ClaimLensEngine;
 
 const $ = selector => document.querySelector(selector);
 const $$ = selector => [...document.querySelectorAll(selector)];
@@ -7,6 +7,9 @@ const HISTORY_KEY = 'claimlens-local-history';
 const THEME_KEY = 'claimlens-local-theme';
 const HISTORY_LIMIT = 12;
 const LINK_TEXT_LIMIT = 20000;
+const LONG_LINK = 2000;
+// A web page can't open a file on the computer, so links from a local copy go to the live site.
+const SITE = /^https?:$/.test(location.protocol) ? location.origin + location.pathname : 'https://steventeng2022.github.io/claimlens-local/';
 
 const DEMO_TEXT = 'New research proves that two cups of coffee a day improve memory by 40%, and it works for people of every age!';
 const DEMO_CLAIMS = [
@@ -43,6 +46,7 @@ function imageCardSections(claim, isDemo) {
   const names = claim.evidence.slice(0, 3).map(item => item.title);
   const { status, label } = claimStatus(claim);
   const sections = [{ role: 'heading', text: 'ClaimLens — Reader’s report' }];
+  if (current.shared) sections.push({ role: 'example', text: 'SOMEONE ELSE’S REPORT — opened from a link. Check the claims and sources yourself.' });
   if (isDemo) sections.push({ role: 'example', text: 'EXAMPLE REPORT — original example sources are made up.' });
   sections.push(
     { role: 'claim', text: `Claim: ${claim.text}` },
@@ -184,6 +188,8 @@ function loadHistory() {
 }
 
 function saveReport(report) {
+  // A report from a link is stored only when the reader asks for it.
+  if (report.unsavedLink) return true;
   try {
     const others = loadHistory().filter(item => item.id !== report.id);
     localStorage.setItem(HISTORY_KEY, JSON.stringify([report, ...others].slice(0, HISTORY_LIMIT)));
@@ -332,6 +338,7 @@ function claimHTML(claim, index) {
 
 function renderReport() {
   const { claims } = current;
+  $('#report h2').textContent = current.shared ? "Someone else's report" : 'Your report';
   const counts = countStatuses(claims);
   const checkable = claims.filter(claim => claimStatus(claim).status !== 'OPINION');
   $('#reportDate').textContent = `Created ${new Intl.DateTimeFormat('en', { dateStyle: 'long', timeStyle: 'short' }).format(new Date(current.date))}`;
@@ -342,6 +349,10 @@ function renderReport() {
   $('#unverifiedCount').textContent = counts.unverified;
 
   const notes = [];
+  if (current.shared) {
+    notes.push(`The claims, sources and key points come from the person who made this link. Check them yourself.${current.unsavedLink
+      ? ' <strong>This report is not saved in your browser</strong>, and changes you make are lost when you leave. <button class="text-btn" type="button" id="saveShared">Save a copy</button>' : ''}`);
+  }
   if (current.isDemo) notes.push('This is an example. The sources are made up to show how a report works.');
   if (current.notEnglish) notes.push('This text does not look like English. The warning signs only work for English, so a claim without one may still need checking.');
   if (current.pressure) notes.push('This post pushes you to share it. Check it first.');
@@ -397,7 +408,7 @@ function renderHistory() {
       const checkable = report.claims.filter(claim => claimStatus(claim).status !== 'OPINION');
       const sourced = checkable.filter(claim => claim.evidence.length).length;
       const dateLabel = new Date(report.date).toLocaleString('en', { dateStyle: 'medium', timeStyle: 'short' });
-      return `<div class="history-card" data-id="${escapeHTML(report.id)}"><button type="button" class="history-open" data-action="open-report"><h3>${escapeHTML(report.title)}</h3><p>${escapeHTML(dateLabel)} · ${report.claims.length} ${report.claims.length === 1 ? 'claim' : 'claims'}</p><span>${sourced} of ${checkable.length} have a source</span></button><button type="button" class="history-delete" data-action="delete-report" aria-label="Delete report from ${escapeHTML(dateLabel)}">Delete</button></div>`;
+      return `<div class="history-card" data-id="${escapeHTML(report.id)}"><button type="button" class="history-open" data-action="open-report"><h3>${escapeHTML(report.title)}</h3><p>${report.shared ? 'Made by someone else · ' : ''}${escapeHTML(dateLabel)} · ${report.claims.length} ${report.claims.length === 1 ? 'claim' : 'claims'}</p><span>${sourced} of ${checkable.length} have a source</span></button><button type="button" class="history-delete" data-action="delete-report" aria-label="Delete report from ${escapeHTML(dateLabel)}">Delete</button></div>`;
     }).join('')
     : '<div class="empty" tabindex="-1">No reports yet. Check a post and it will show up here.</div>';
 }
@@ -445,9 +456,7 @@ function bookmarkCode(page) {
     window.open(${JSON.stringify(page + '#text=')} + encodeURIComponent(part), '_blank', 'noopener');
   })()`;
 }
-// A web page can't open a file on the computer, so a local copy uses the live site.
-const bookmarkPage = /^https?:$/.test(location.protocol) ? location.origin + location.pathname : 'https://steventeng2022.github.io/claimlens-local/';
-$('#bookmarkLink').href = 'javascript:' + encodeURIComponent(bookmarkCode(bookmarkPage));
+$('#bookmarkLink').href = 'javascript:' + encodeURIComponent(bookmarkCode(SITE));
 
 function textFromLink(encoded) {
   let text;
@@ -609,6 +618,45 @@ $('#copyBtn').addEventListener('click', async () => {
   catch { showToast('Your browser blocked copying. Select the text instead.'); }
 });
 
+const shareDialog = $('#shareDialog');
+$('#shareBtn').addEventListener('click', () => {
+  if (!current.claims.length) { showToast('There are no claims to share.'); return; }
+  const data = toLinkData(current);
+  if (!data) { showToast('This report is too long for a link. Use Copy report instead.'); return; }
+  const link = `${SITE}#shared=${data}`;
+  $('#shareLink').value = link;
+  $('#longLink').hidden = link.length <= LONG_LINK;
+  $('#longLink').textContent = `This link has ${link.length.toLocaleString('en')} characters. Some apps cut long links, so try it after you send it.`;
+  shareDialog.showModal();
+});
+$('#cancelShare').addEventListener('click', () => shareDialog.close());
+$('#shareForm').addEventListener('submit', async event => {
+  event.preventDefault();
+  try {
+    await navigator.clipboard.writeText($('#shareLink').value);
+    shareDialog.close();
+    showToast('Link copied');
+  } catch {
+    $('#shareLink').focus();
+    $('#shareLink').select();
+    $('#shareError').hidden = false;
+  }
+});
+shareDialog.addEventListener('close', () => { $('#shareError').hidden = true; });
+
+$('#reportNotes').addEventListener('click', event => {
+  if (!event.target.closest('#saveShared')) return;
+  const { unsavedLink, ...copy } = current;
+  if (!saveReport(copy)) return;
+  current = copy;
+  history.replaceState(null, '', '#report=' + copy.id);
+  renderReport();
+  const heading = $('#report h2');
+  heading.tabIndex = -1;
+  restoreClaimFocus(heading);
+  showToast('Report saved');
+});
+
 function sameHash(a, b) {
   const norm = value => (!value || value === '#home') ? '#home' : value;
   return norm(a) === norm(b);
@@ -654,7 +702,21 @@ if (savedTheme === 'dark' || savedTheme === 'light') {
 
 function syncFromHash() {
   if (editor.open) editor.close();
+  if (shareDialog.open) shareDialog.close();
   const hash = location.hash;
+  if (hash.startsWith('#shared=')) {
+    const data = hash.slice('#shared='.length);
+    // Coming back to a report that is still open keeps the reader's changes.
+    const shared = current?.unsavedLink === data ? current : fromLinkData(data);
+    if (shared) {
+      openReport({ id: Date.now().toString(36), shared: true, unsavedLink: data, ...shared }, { push: false });
+    } else {
+      history.replaceState(null, '', '#home');
+      route('home');
+      showToast('That report link is damaged or too long.');
+    }
+    return;
+  }
   if (hash.startsWith('#text=')) {
     history.replaceState(null, '', '#home');
     route('home');

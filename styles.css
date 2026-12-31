@@ -20,13 +20,17 @@ body.dark .input-card{border-color:#46554d}
 .input-card .field{margin-bottom:16px}
 :focus-visible{outline:2px solid var(--green);outline-offset:2px}
 /* Keep restored focus clear of the sticky header and mobile navigation. */
-#claimsList :focus{scroll-margin-block:88px}
+#claimsList :focus,#report h2:focus{scroll-margin-block:88px}
 .claim-top h3{overflow-wrap:anywhere}
-#claimEditor{width:min(540px,94%);max-height:90dvh;padding:clamp(18px,4vw,30px);background:var(--white);color:var(--ink);border:1px solid var(--line);box-shadow:var(--shadow)}
-#claimEditor::backdrop{background:rgba(10,23,18,.5)}
-#claimEditor h2{font-size:27px;margin-bottom:20px}
+#claimEditor,#shareDialog{width:min(540px,94%);max-height:90dvh;padding:clamp(18px,4vw,30px);background:var(--white);color:var(--ink);border:1px solid var(--line);box-shadow:var(--shadow)}
+#claimEditor::backdrop,#shareDialog::backdrop{background:rgba(10,23,18,.5)}
+#claimEditor h2,#shareDialog h2{font-size:27px;margin-bottom:20px}
 #claimEditor .field{display:block;resize:vertical;font-size:16px;line-height:1.5}
-#claimEditor p{font-size:14px;line-height:1.5;margin:0}
+#claimEditor p,#shareDialog p{font-size:14px;line-height:1.5;margin:0}
+#shareDialog .field-label,#shareDialog p+p{margin-top:14px}
+.back-btn{text-align:left}
+.share-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px}
+.demo-flag .text-btn{padding:0;color:var(--green);font-size:inherit;font-weight:700;text-decoration:underline;text-underline-offset:3px}
 #splitOptions:not([hidden]),.edit-actions{display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px}
 #splitOptions,#secondPart,#claimEditor #editSources{margin-top:14px}
 #splitOptions .share-btn{margin:0}
@@ -35,7 +39,7 @@ body.dark .input-card{border-color:#46554d}
 .edit-actions{justify-content:flex-end;margin-top:22px}
 .edit-actions .primary-btn{width:auto;padding:10px 20px}
 .edit-actions .text-btn{color:var(--ink)}
-@media print{#claimEditor,#claimEditor::backdrop{display:none}}
+@media print{#claimEditor,#claimEditor::backdrop,#shareDialog,#shareDialog::backdrop{display:none}}
 .status.contradicted{color:var(--red);background:#fbe9e6}
 .status.opinion{color:#5f6864;background:#edf0ee}
 .checks{list-style:none;margin:0 0 24px;padding:0}

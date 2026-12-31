@@ -5,6 +5,8 @@
   const { RULES, OPINION, HARD_SIGNS, NAVIGATION } = isNode ? require('./rules.js') : root.ClaimLensRules;
 
   const MAX_CLAIMS = 8;
+  // The longest report that fits in a link, in characters.
+  const MAX_LINK_DATA = 30000;
   const MIN_WORDS = 3;
   const MAX_KEYWORDS = 4;
 
@@ -268,6 +270,7 @@
 
   function toMarkdown(report) {
     const lines = ['# ClaimLens report', ''];
+    if (report.shared) lines.push("This is someone else's report, opened from a link. Check the claims and sources yourself.", '');
     if (report.isDemo) lines.push('This is an example. The sources are made up to show how a report works.', '');
     if (report.sourceUrl) lines.push(`Original post: ${report.sourceUrl}`, '');
     report.claims.forEach((claim, index) => {
@@ -282,7 +285,53 @@
     return lines.join('\n');
   }
 
-  const api = { extractClaims, notEnglish, splitSentences, findMatches, findFlags, keywords, claimStatus, searchLinks, webAddress, toMarkdown, RULES, RELATIONSHIPS, MAX_CLAIMS };
+  // Packs what the report page shows into text for a link. Returns '' if it is too long.
+  function toLinkData(report) {
+    const data = {
+      v: 1, date: report.date, sourceUrl: report.sourceUrl, isDemo: report.isDemo, notEnglish: report.notEnglish, pressure: report.pressure, skipped: report.skipped,
+      claims: report.claims.map(({ text, opinion, query, evidence }) => ({ text, opinion, query, evidence }))
+    };
+    const bytes = new TextEncoder().encode(JSON.stringify(data));
+    if (bytes.length > MAX_LINK_DATA) return '';
+    const packed = btoa(Array.from(bytes, byte => String.fromCharCode(byte)).join('')).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
+    return packed.length > MAX_LINK_DATA ? '' : packed;
+  }
+
+  // Reads a report from a link. Anyone can write one, so nothing in it is trusted.
+  // Returns null if it is damaged, too long or not a report.
+  function fromLinkData(packed) {
+    const line = (value = '') => {
+      if (typeof value !== 'string') throw new TypeError('Text expected');
+      return value.replace(/\s+/g, ' ').trim();
+    };
+    const required = value => {
+      if (!line(value)) throw new TypeError('Text missing');
+      return line(value);
+    };
+    try {
+      if (packed.length > MAX_LINK_DATA) return null;
+      const bytes = Uint8Array.from(atob(packed.replaceAll('-', '+').replaceAll('_', '/')), char => char.charCodeAt(0));
+      const data = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+      if (data.v !== 1 || !data.claims.length) return null;
+      const claims = data.claims.map(claim => {
+        const text = required(claim.text);
+        return {
+          text, flags: findFlags(text), opinion: claim.opinion === true, query: line(claim.query),
+          evidence: claim.evidence.map(item => {
+            if (!Object.hasOwn(RELATIONSHIPS, item.relationship)) throw new TypeError('Unknown relationship');
+            return { title: required(item.title), url: webAddress(line(item.url)), relationship: item.relationship, excerpt: line(item.excerpt) };
+          })
+        };
+      });
+      return {
+        title: claims[0].text.slice(0, 80), date: new Date(line(data.date)).toISOString(), sourceUrl: webAddress(line(data.sourceUrl)),
+        isDemo: data.isDemo === true, notEnglish: data.notEnglish === true, pressure: data.pressure === true,
+        skipped: Number.isSafeInteger(data.skipped) && data.skipped > 0 ? data.skipped : 0, claims
+      };
+    } catch { return null; }
+  }
+
+  const api = { extractClaims, notEnglish, splitSentences, findMatches, findFlags, keywords, claimStatus, searchLinks, webAddress, toMarkdown, toLinkData, fromLinkData, RULES, RELATIONSHIPS, MAX_CLAIMS, MAX_LINK_DATA };
   if (isNode) module.exports = api;
   else root.ClaimLensEngine = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);
