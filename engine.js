@@ -9,6 +9,8 @@
   const MAX_MORE = 100;
   // The longest report that fits in a link, in characters.
   const MAX_LINK_DATA = 30000;
+  // The largest backup file that is read, in bytes. A browser keeps about half of this per site.
+  const MAX_BACKUP = 10000000;
   const MIN_WORDS = 3;
   const MAX_KEYWORDS = 4;
 
@@ -358,23 +360,28 @@
     return packed.length > MAX_LINK_DATA ? '' : packed;
   }
 
-  // Reads a report from a link. Anyone can write one, so nothing in it is trusted.
-  // Returns null if it is damaged, too long or not a report.
-  function fromLinkData(packed) {
-    const line = (value = '') => {
-      if (typeof value !== 'string') throw new TypeError('Text expected');
-      return value.replace(/\s+/g, ' ').trim();
-    };
-    const required = value => {
-      if (!line(value)) throw new TypeError('Text missing');
-      return line(value);
-    };
-    try {
-      if (packed.length > MAX_LINK_DATA) return null;
-      const bytes = Uint8Array.from(atob(packed.replaceAll('-', '+').replaceAll('_', '/')), char => char.charCodeAt(0));
-      const data = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
-      if (data.v !== 1 || !data.claims.length) return null;
-      const claims = data.claims.map(claim => {
+  function readJSON(bytes) {
+    return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+  }
+
+  function line(value = '') {
+    if (typeof value !== 'string') throw new TypeError('Text expected');
+    return value.replace(/\s+/g, ' ').trim();
+  }
+
+  function required(value) {
+    if (!line(value)) throw new TypeError('Text missing');
+    return line(value);
+  }
+
+  // Checks a report from a link or a file. Anyone can write one, so nothing in it is trusted.
+  // Throws if a field has the wrong type.
+  function checkReport(data) {
+    return {
+      date: new Date(line(data.date)).toISOString(), sourceUrl: webAddress(line(data.sourceUrl)),
+      isDemo: data.isDemo === true, notEnglish: data.notEnglish === true, pressure: data.pressure === true,
+      skipped: Number.isSafeInteger(data.skipped) && data.skipped > 0 ? data.skipped : 0,
+      claims: data.claims.map(claim => {
         const text = required(claim.text);
         return {
           text, flags: findFlags(text), opinion: claim.opinion === true, query: line(claim.query),
@@ -383,13 +390,76 @@
             return { title: required(item.title), url: webAddress(line(item.url)), relationship: item.relationship, excerpt: line(item.excerpt) };
           })
         };
-      });
-      return {
-        title: claims[0].text.slice(0, 80), date: new Date(line(data.date)).toISOString(), sourceUrl: webAddress(line(data.sourceUrl)),
-        isDemo: data.isDemo === true, notEnglish: data.notEnglish === true, pressure: data.pressure === true,
-        skipped: Number.isSafeInteger(data.skipped) && data.skipped > 0 ? data.skipped : 0, claims
-      };
+      })
+    };
+  }
+
+  // Reads a report from a link. Returns null if it is damaged, too long or not a report.
+  function fromLinkData(packed) {
+    try {
+      if (packed.length > MAX_LINK_DATA) return null;
+      const data = readJSON(Uint8Array.from(atob(packed.replaceAll('-', '+').replaceAll('_', '/')), char => char.charCodeAt(0)));
+      if (data.v !== 1 || !data.claims.length) return null;
+      const report = checkReport(data);
+      return { title: report.claims[0].text.slice(0, 80), ...report };
     } catch { return null; }
+  }
+
+  // A saved report has more than a link: an id, a title, whose report it is, the signs from the day it was made,
+  // and the sentences that were left out.
+  function checkSavedReport(data) {
+    const report = checkReport(data);
+    if (!/^[\w-]{1,64}$/.test(required(data.id))) throw new TypeError('Unknown kind of id');
+    report.claims.forEach((claim, i) => {
+      const flags = new Set(data.claims[i].flags);
+      claim.flags = [...flags].filter(flag => RULES.some(rule => rule.id === flag));
+    });
+    const saved = { id: data.id, title: line(data.title), ...(data.shared === true && { shared: true }), ...report };
+    if (data.more !== undefined) {
+      if (data.more.length > MAX_MORE) throw new RangeError('Too many sentences');
+      saved.more = data.more.map(required);
+      // Adding a sentence takes one off this number, so it can't be lower than the list is long.
+      saved.skipped = Math.max(saved.skipped, saved.more.length);
+    }
+    return saved;
+  }
+
+  function toBackup(reports) {
+    return JSON.stringify({ app: 'ClaimLens', v: 1, reports }, null, 2);
+  }
+
+  // Reads the bytes of a backup file. Returns null if any part is damaged, so a file is never half restored.
+  function fromBackup(bytes) {
+    try {
+      if (bytes.length > MAX_BACKUP) return null;
+      const data = readJSON(bytes);
+      return data.app === 'ClaimLens' && data.v === 1 ? data.reports.map(checkSavedReport) : null;
+    } catch { return null; }
+  }
+
+  // Finds the reports of a backup that are not saved yet. A report that was changed after the backup is
+  // a different one, so it gets a new id and both versions can stay.
+  function reportsToAdd(saved, restored) {
+    const contentOf = report => {
+      try {
+        const { id, ...content } = checkSavedReport(report);
+        return JSON.stringify(content);
+      } catch { return null; }
+    };
+    const ids = new Set(saved.map(report => report.id));
+    const known = new Set(saved.map(contentOf));
+    let number = Date.now();
+    const added = [];
+    for (const report of restored) {
+      const content = contentOf(report);
+      if (known.has(content)) continue;
+      let { id } = report;
+      while (ids.has(id)) id = (number++).toString(36);
+      ids.add(id);
+      known.add(content);
+      added.push({ ...report, id });
+    }
+    return added;
   }
 
   // ---------- Comparing a post with its source ----------
@@ -456,7 +526,7 @@
     };
   }
 
-  const api = { compareTexts, newClaim, extractClaims, notEnglish, splitSentences, findMatches, findFlags, keywords, claimStatus, searchLinks, webAddress, toMarkdown, toLinkData, fromLinkData, RULES, RELATIONSHIPS, MAX_CLAIMS, MAX_LINK_DATA };
+  const api = { compareTexts, newClaim, extractClaims, notEnglish, splitSentences, findMatches, findFlags, keywords, claimStatus, searchLinks, webAddress, toMarkdown, toLinkData, fromLinkData, toBackup, fromBackup, reportsToAdd, RULES, RELATIONSHIPS, MAX_CLAIMS, MAX_MORE, MAX_LINK_DATA, MAX_BACKUP };
   if (isNode) module.exports = api;
   else root.ClaimLensEngine = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

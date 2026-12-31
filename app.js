@@ -1,4 +1,4 @@
-const { extractClaims, notEnglish, findMatches, claimStatus, searchLinks, webAddress, toMarkdown, toLinkData, fromLinkData, RULES, RELATIONSHIPS } = ClaimLensEngine;
+const { extractClaims, notEnglish, findMatches, claimStatus, searchLinks, webAddress, toMarkdown, toLinkData, fromLinkData, toBackup, fromBackup, reportsToAdd, RULES, RELATIONSHIPS, MAX_BACKUP } = ClaimLensEngine;
 
 const $ = selector => document.querySelector(selector);
 const $$ = selector => [...document.querySelectorAll(selector)];
@@ -132,25 +132,31 @@ function renderClaimImage(claim, isDemo) {
   return canvas;
 }
 
+function downloadFile(blob, name) {
+  let url;
+  try {
+    url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = name;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+  } finally {
+    if (url) setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+}
+
 function saveClaimImage(claim, index, isDemo) {
   try {
     const canvas = renderClaimImage(claim, isDemo);
     canvas.toBlob(blob => {
       if (!blob) { showToast('Image unavailable. Copy the description instead.'); return; }
-      let url;
       try {
-        url = URL.createObjectURL(blob);
-        const link = document.createElement('a');
-        link.href = url;
-        link.download = `claimlens-claim-${index + 1}.png`;
-        document.body.appendChild(link);
-        link.click();
-        link.remove();
+        downloadFile(blob, `claimlens-claim-${index + 1}.png`);
         showToast('Image ready to download');
       } catch {
         showToast('Image download unavailable. Copy the description instead.');
-      } finally {
-        if (url) setTimeout(() => URL.revokeObjectURL(url), 1000);
       }
     }, 'image/png');
   } catch (error) {
@@ -413,6 +419,8 @@ function renderHistory() {
     head.appendChild(clearBtn);
   }
   clearBtn.hidden = !reports.length;
+  $('#backupBtn').hidden = !reports.length;
+  $('#restoreNote').textContent = '';
   $('#historyList').innerHTML = reports.length
     ? reports.map(report => {
       const checkable = report.claims.filter(claim => claimStatus(claim).status !== 'OPINION');
@@ -640,6 +648,58 @@ $('#historyList').addEventListener('click', event => {
   }
   const report = loadHistory().find(item => item.id === id);
   if (report) openReport(report);
+});
+
+$('#backupBtn').addEventListener('click', () => {
+  try {
+    const day = new Date().toLocaleDateString('en-CA');
+    downloadFile(new Blob([toBackup(loadHistory())], { type: 'application/json' }), `claimlens-backup-${day}.json`);
+    showToast('Backup ready to download');
+  } catch {
+    showToast('Your browser blocked the download.');
+  }
+});
+
+const countReports = count => `${count} ${count === 1 ? 'report' : 'reports'}`;
+
+// Adds the reports of a backup file and returns what to tell the reader. Saved reports are never changed or removed.
+async function restoreBackup(file) {
+  let restored = null;
+  try {
+    if (file.size <= MAX_BACKUP) restored = fromBackup(new Uint8Array(await file.arrayBuffer()));
+  } catch { /* The file can't be read. */ }
+  if (!restored) return 'This file is damaged, too large or not a ClaimLens backup. Nothing was restored.';
+  if (!restored.length) return 'There are no reports in this backup.';
+
+  const saved = loadHistory();
+  const added = reportsToAdd(saved, restored);
+  if (!added.length) return 'Every report in this backup is already in your History.';
+  const room = HISTORY_LIMIT - saved.length;
+  if (room <= 0) return `Your History is full, so nothing was restored. It keeps ${countReports(HISTORY_LIMIT)}. Delete some and restore the backup again.`;
+  if (added.length > room && !confirm(`There is room for ${countReports(room)}, and this backup has ${added.length} that are not in your History. Restore the ${room === 1 ? 'most recent one' : `${room} most recent`}? The reports you have now stay.`)) {
+    return 'Nothing was restored.';
+  }
+  const fitting = added.slice(0, room);
+  try {
+    localStorage.setItem(HISTORY_KEY, JSON.stringify([...saved, ...fitting]));
+  } catch {
+    return 'Your browser storage is full or blocked. Nothing was restored.';
+  }
+  const known = restored.length - added.length;
+  const left = added.length - fitting.length;
+  return `${countReports(fitting.length)} restored.${known ? ` ${known} already in your History.` : ''}${left ? ` ${left} did not fit.` : ''}`;
+}
+
+$('#restoreBtn').addEventListener('click', () => $('#backupFile').click());
+$('#backupFile').addEventListener('change', async event => {
+  const input = event.target;
+  const [file] = input.files;
+  if (!file) return;
+  const message = await restoreBackup(file);
+  // Without this, choosing the same file again does nothing.
+  input.value = '';
+  renderHistory();
+  $('#restoreNote').textContent = message;
 });
 
 $('#copyBtn').addEventListener('click', async () => {

@@ -23,6 +23,7 @@ It is based on [ClaimLens](https://github.com/steventeng2022/claimlens), a Tradi
 - Copies the report as a link that opens the same report in another browser. The whole report is inside the link, so there is no server. A report from a link is marked as someone else's and saved only if you choose to.
 - Compares a post with its source on the **Compare** page: words that differ, numbers only in the post, careful words that are gone and new warning signs. It takes up to 5,000 characters for each text and saves nothing.
 - Copies the report as Markdown and keeps the last 12 reports in the browser.
+- Saves all reports as one backup file on the **History** page and restores them there or in another browser. Restoring adds the reports that are missing and never removes one. If they do not all fit, it asks first.
 - Saves a selected claim as a local PNG, with its reader-added-source status (opinions are identified as not counted as a claim), up to three source names, an explicit no-verdict disclaimer, and an example marker where applicable. A matching text description can be copied or selected. Long text wraps; if a single image would be too large, the description is still available.
 
 ClaimLens does not decide what is true. A warning sign means "worth checking", not "false".
@@ -56,6 +57,7 @@ npm test
 - The bookmark button passes the text on in the part of the address after `#`. Browsers do not send that part to the server, but your browser's own history may keep it. It takes up to 20,000 characters.
 - Anyone with a report link can read that report, and the browser's own history may keep the link. Some apps cut long links, and a report over about 22,000 characters does not fit in one. Use **Copy report** for those.
 - Opening a search link sends the search words to that site. The page also loads fonts from Google Fonts.
+- Anyone who has a backup file can read all the reports in it. A damaged file, or one over 10 MB, is not restored.
 - Reports are saved in one browser only. If browser storage is unavailable or full, you can still edit and copy the current report, but it may not appear in History.
 
 ## Contributing

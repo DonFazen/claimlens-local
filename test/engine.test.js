@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { compareTexts, extractClaims, notEnglish, findMatches, findFlags, splitSentences, keywords, claimStatus, searchLinks, webAddress, toMarkdown, toLinkData, fromLinkData, MAX_CLAIMS, MAX_LINK_DATA } = require('../engine.js');
+const { compareTexts, extractClaims, notEnglish, findMatches, findFlags, splitSentences, keywords, claimStatus, searchLinks, webAddress, toMarkdown, toLinkData, fromLinkData, toBackup, fromBackup, reportsToAdd, MAX_CLAIMS, MAX_MORE, MAX_LINK_DATA, MAX_BACKUP } = require('../engine.js');
 
 const claimWith = (...relationships) => ({ text: 'x', flags: [], evidence: relationships.map(relationship => ({ title: 't', relationship })) });
 
@@ -491,4 +491,89 @@ test('a report over the limit gets no link, and a link over the limit is not rea
   assert.ok(toLinkData(sized(fits)).length <= MAX_LINK_DATA);
   assert.ok(fromLinkData(toLinkData(sized(fits))));
   assert.equal(fromLinkData(pack(sized(fits + 10))), null);
+});
+
+const bytesOf = value => new TextEncoder().encode(typeof value === 'string' ? value : JSON.stringify(value));
+const backupOf = (...reports) => bytesOf({ app: 'ClaimLens', v: 1, reports });
+const savedReport = (id, ...changes) => {
+  const { v, ...report } = linkReport(...changes);
+  report.claims.forEach(claim => { claim.flags ??= findFlags(claim.text); });
+  return { id, title: 'A post. With more text', ...report };
+};
+
+test('a backup gives the same reports', () => {
+  const reports = [
+    savedReport('a1', { skipped: 2, pressure: true, notEnglish: true }),
+    // The example has a sign that its text alone does not give.
+    savedReport('a2', { isDemo: true }, {}, { flags: ['number', 'recency'] }),
+    { ...savedReport('a3', { sourceUrl: '' }, { url: '', excerpt: '' }), shared: true },
+    savedReport('a4', { claims: [] }),
+    savedReport('a6', { skipped: 120, more: ['The bridge closed today.', 'A <b>second</b> sentence.'] }),
+    savedReport('a5', {}, { title: '<b>"Quotes" & 😀</b>' }, { opinion: true })
+  ];
+  assert.deepEqual(fromBackup(bytesOf(toBackup(reports))), reports);
+});
+
+test('a report saved by an older version can be restored', () => {
+  const old = { id: 'a1', title: 't', date: '2026-12-01T10:00:00.000Z', claims: [{ text: 'It works', flags: [], evidence: [{ title: 't', relationship: 'supports' }] }] };
+  const [report] = fromBackup(bytesOf(toBackup([old])));
+  assert.equal(claimStatus(report.claims[0]).status, 'SUPPORTED');
+  assert.deepEqual(reportsToAdd([old], [report]), []);
+});
+
+test('a backup keeps only http and https addresses, known signs and known fields', () => {
+  for (const url of ['javascript:alert(1)', ' JavaScript:alert(1)', 'data:text/html,<script>alert(1)</script>', 'file:///etc/passwd']) {
+    const [report] = fromBackup(backupOf({ ...savedReport('a1', { sourceUrl: url, unsavedLink: 'x', extra: 1 }, { url, extra: 1 }, { flags: ['number', '<img>', 'number'], status: 'SUPPORTED' }) }));
+    assert.equal(report.sourceUrl, '');
+    assert.equal(report.claims[0].evidence[0].url, '');
+    assert.deepEqual(report.claims[0].flags, ['number']);
+    assert.deepEqual(Object.keys(report).sort(), ['claims', 'date', 'id', 'isDemo', 'notEnglish', 'pressure', 'skipped', 'sourceUrl', 'title']);
+    assert.deepEqual(Object.keys(report.claims[0]).sort(), ['evidence', 'flags', 'opinion', 'query', 'text']);
+    assert.deepEqual(Object.keys(report.claims[0].evidence[0]).sort(), ['excerpt', 'relationship', 'title', 'url']);
+  }
+});
+
+test('a damaged backup gives null, even if only one report is damaged', () => {
+  const good = savedReport('a1');
+  assert.equal(fromBackup(backupOf(good, good)).length, 2);
+  const bad = {
+    empty: bytesOf(''), cut: backupOf(good).slice(0, -9), 'not UTF-8': new Uint8Array([0xff, 0xfe]), null: bytesOf('null'), list: bytesOf([good]),
+    'another app': bytesOf({ app: 'Other', v: 1, reports: [good] }), 'newer version': bytesOf({ app: 'ClaimLens', v: 2, reports: [good] }), 'no list': bytesOf({ app: 'ClaimLens', v: 1, reports: 'abc' }),
+    'null report': backupOf(good, null), 'no id': backupOf(savedReport(undefined)), 'number as id': backupOf(savedReport(5)), 'HTML in the id': backupOf(savedReport('"><img src=x>')), 'long id': backupOf(savedReport('a'.repeat(65))),
+    'title as an object': backupOf({ ...good, title: {} }), date: backupOf(savedReport('a1', { date: 'yesterday' })), 'no claims list': backupOf(savedReport('a1', { claims: [] }), { ...good, claims: undefined }),
+    'left-out sentences as text': backupOf(savedReport('a1', { more: 'abc' })), 'an empty left-out sentence': backupOf(savedReport('a1', { more: [' '] })), 'an object as left-out sentence': backupOf(savedReport('a1', { more: [{}] })),
+    'too many left-out sentences': backupOf(savedReport('a1', { more: Array(MAX_MORE + 1).fill('One more.') })),
+    'no text': backupOf(good, savedReport('a2', {}, {}, { text: ' ' })), 'signs as a number': backupOf(savedReport('a1', {}, {}, { flags: 5 })), relationship: backupOf(savedReport('a1', {}, { relationship: 'toString' }))
+  };
+  for (const [name, bytes] of Object.entries(bad)) assert.equal(fromBackup(bytes), null, name);
+});
+
+test('the number of left-out sentences in a backup is never lower than the list is long', () => {
+  const [report] = fromBackup(backupOf(savedReport('a1', { skipped: 0, more: ['The bridge closed today.', 'It opened again.'] })));
+  assert.equal(report.skipped, 2);
+});
+
+test('a backup over the limit is not read', () => {
+  const empty = backupOf(savedReport('a1', {}, { excerpt: '' })).length;
+  const sized = length => backupOf(savedReport('a1', {}, { excerpt: 'a'.repeat(length - empty) }));
+  assert.equal(sized(MAX_BACKUP).length, MAX_BACKUP);
+  assert.equal(fromBackup(sized(MAX_BACKUP)).length, 1);
+  assert.equal(fromBackup(sized(MAX_BACKUP + 1)), null);
+});
+
+test('only reports that are not saved yet are added, and a changed one gets a new id', () => {
+  const [one, two] = [savedReport('a1'), savedReport('a2', { skipped: 1 })];
+  const changed = savedReport('a1', {}, { title: 'Another study' });
+  assert.deepEqual(reportsToAdd([one], [one, two]), [two]);
+
+  const [older] = reportsToAdd([changed], [one]);
+  assert.notEqual(older.id, 'a1');
+  assert.deepEqual({ ...older, id: 'a1' }, one);
+  // The same backup again adds nothing, although the ids differ.
+  assert.deepEqual(reportsToAdd([changed, older], [one]), []);
+
+  // A file made by hand can use an id twice.
+  const added = reportsToAdd([], [one, changed, savedReport('a1', { skipped: 3 }), one]);
+  assert.equal(added.length, 3);
+  assert.equal(new Set(added.map(report => report.id)).size, 3);
 });
