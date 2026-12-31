@@ -176,16 +176,23 @@
     return OPINION.test(text) && !flags.some(id => HARD_SIGNS.includes(id));
   }
 
+  // Dotted abbreviations such as "U.S." stay one word, so they can be search words.
+  // The lookbehind keeps the tail of a longer word, such as "example.com", out of it,
+  // and the lookahead stops the abbreviation eating the first letter of a longer
+  // component, as in "I.B.Market" or "a.bread".
   function wordsIn(text) {
-    return text.match(/[\p{L}\p{N}]+(?:['’-][\p{L}\p{N}]+)*/gu) || [];
+    return text.match(/(?<![\p{L}\p{N}])\p{L}(?:\.\p{L})+\.?(?![\p{L}\p{N}]|\.[\p{L}\p{N}]{2,})|[\p{L}\p{N}]+(?:['’-][\p{L}\p{N}]+)*/gu) || [];
   }
+
+  // Dotted abbreviations that say nothing about the topic.
+  const NOT_SEARCH_WORDS = new Set(['a.m', 'p.m', 'e.g', 'i.e']);
 
   function keywords(text) {
     const words = wordsIn(text);
     const topic = new Map();
     for (const [i, word] of words.entries()) {
       const key = word.toLowerCase();
-      if (key.length < 2 || /^\d+$/.test(key) || /['’]/.test(key) || STOPWORDS.has(key) || topic.has(key)) continue;
+      if (key.length < 2 || /^\d+$/.test(key) || /['’]/.test(key) || STOPWORDS.has(key) || NOT_SEARCH_WORDS.has(key.replace(/\.$/, '')) || topic.has(key)) continue;
       // Keep "New" only with a capitalized search word and room for both.
       if (words[i - 1] === 'New' && /^\p{Lu}/u.test(word) && topic.size + 1 < MAX_KEYWORDS) {
         topic.set('new', 'New');
