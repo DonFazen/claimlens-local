@@ -7,7 +7,7 @@ const ClaimLensEngine = require('../engine.js');
 
 // Run the actual page script with minimal DOM and storage stand-ins. The engine
 // is real; no browser dependency or external network is required by npm test.
-function loadApp({ writeFails = false, readFails = false, initialTheme = null, prefersDark = false, initialHash = '', protocol = 'https:' } = {}) {
+function loadApp({ writeFails = false, readFails = false, initialTheme = null, prefersDark = false, initialHash = '', protocol = 'https:', copyFails = false } = {}) {
   const elements = new Map();
   const storage = new Map();
   if (initialTheme !== null) storage.set('claimlens-local-theme', initialTheme);
@@ -43,8 +43,9 @@ function loadApp({ writeFails = false, readFails = false, initialTheme = null, p
         dispatchEvent(event) { this.listeners[event.type]?.({ target: this }); },
         querySelector: () => null,
         showModal() { this.open = true; },
-        close() { this.open = false; },
+        close() { this.open = false; this.listeners.close?.(); },
         focus() { document.activeElement = this; },
+        select() { this.selected = true; },
         scrollIntoView() {}
       });
     }
@@ -71,7 +72,7 @@ function loadApp({ writeFails = false, readFails = false, initialTheme = null, p
         addEventListener(name, handler) { if (name === 'change') mediaListener = handler; }
       })
     },
-    navigator: { clipboard: { async writeText(value) { copied.push(value); } } },
+    navigator: { clipboard: { async writeText(value) { if (copyFails) throw new Error('NotAllowedError'); copied.push(value); } } },
     FormData: class { constructor(form) { return form.fields; } },
     clearTimeout() {}, setTimeout() {}, structuredClone, URL, Event
   });
@@ -573,4 +574,163 @@ test('edited and split claims export their current text and only their own sourc
   const button = { dataset: { action: 'copy-image-description' }, closest: () => ({ dataset: { claim: '1' } }) };
   await later.element('#claimsList').listeners.click({ target: { closest: () => button } });
   assert.equal(later.copied[0], secondDescription);
+});
+
+const HISTORY = 'claimlens-local-history';
+
+// Makes a report with one source and returns the app and the hash of its link.
+async function shareReport(options) {
+  const app = loadApp(options);
+  app.element('#claimInput').value = example;
+  app.element('#sourceUrl').value = 'https://posts.example/1';
+  app.element('#analyzeBtn').listeners.click();
+  submitSource(app);
+  app.element('#shareBtn').listeners.click();
+  assert.equal(app.element('#shareDialog').open, true);
+  assert.deepEqual(app.copied, []);
+  await app.element('#shareForm').listeners.submit({ preventDefault() {} });
+  return { app, hash: new URL(app.element('#shareLink').value).hash };
+}
+
+function saveShared(app) {
+  app.element('#reportNotes').listeners.click({ target: { closest: selector => selector === '#saveShared' } });
+}
+
+test('a copied link opens the same report in another browser without saving it', async () => {
+  const { app: sender, hash } = await shareReport();
+  assert.deepEqual(sender.copied, ['https://claims.example/app/' + hash]);
+  assert.equal(sender.element('#shareDialog').open, false);
+  assert.equal(sender.element('#longLink').hidden, true);
+
+  const reader = loadApp({ initialHash: hash });
+  assert.equal(reader.element('#report').classList.contains('active-view'), true);
+  // The image description differs on purpose: it says whose report it is.
+  const shown = (app, id) => (app.element(id).innerHTML + app.element(id).textContent).replace(/<textarea[\s\S]*?<\/textarea>/g, '');
+  for (const id of ['#claimsList', '#reportDate', '#supportedCount', '#sourcedCount']) {
+    assert.equal(shown(reader, id), shown(sender, id));
+  }
+  assert.equal(reader.element('#report h2').textContent, "Someone else's report");
+  assert.match(reader.element('#reportNotes').innerHTML, /person who made this link/);
+  assert.match(reader.element('#reportNotes').innerHTML, /https:\/\/posts\.example\/1/);
+  assert.equal(sender.element('#report h2').textContent, 'Your report');
+  assert.equal(reader.storage.size, 0);
+});
+
+test('a shared report is stored only after Save a copy, and stays marked', async () => {
+  const { hash } = await shareReport();
+  const app = loadApp({ initialHash: hash });
+  submitSource(app);
+  assert.equal(app.storage.size, 0);
+
+  // Looking at another page and coming back keeps the added source.
+  app.navigateToHash('#about');
+  app.navigateToHash(hash);
+  assert.match(app.element('#claimsList').innerHTML, /Sources \(2\)/);
+
+  saveShared(app);
+  const [saved] = JSON.parse(app.storage.get(HISTORY));
+  assert.equal(saved.claims[0].evidence.length, 2);
+  assert.equal(saved.unsavedLink, undefined);
+  assert.equal(app.location.hash, '#report=' + saved.id);
+  assert.equal(app.element('#report h2').textContent, "Someone else's report");
+  assert.doesNotMatch(app.element('#reportNotes').innerHTML, /saveShared/);
+
+  submitSource(app);
+  assert.equal(JSON.parse(app.storage.get(HISTORY))[0].claims[0].evidence.length, 3);
+});
+
+test('no change to a shared report is stored before Save a copy', async () => {
+  const { hash } = await shareReport();
+  const app = loadApp({ initialHash: hash });
+  const click = action => {
+    const button = { dataset: { action, source: '0' }, focus() {}, closest: () => ({ dataset: { claim: '0' } }) };
+    app.element('#claimsList').listeners.click({ target: { closest: () => button } });
+  };
+  submitSource(app);
+  click('remove-source');
+  click('toggle-opinion');
+  click('toggle-opinion');
+  app.element('#claimsList').listeners.input({
+    target: { value: 'library rooms', matches: () => true, closest: () => ({ dataset: { claim: '0' }, querySelector: () => ({}) }) }
+  });
+  click('edit-claim');
+  app.element('#firstClaim').value = 'The library opened two rooms.';
+  app.element('#secondClaim').disabled = true;
+  app.element('#editForm').listeners.submit({ preventDefault() {} });
+  assert.match(app.element('#claimsList').innerHTML, /The library opened/);
+  assert.equal(app.storage.size, 0);
+
+  saveShared(app);
+  const [saved] = JSON.parse(app.storage.get(HISTORY));
+  assert.equal(saved.claims[0].text, 'The library opened two rooms.');
+});
+
+test('a saved copy gets its own id and leaves the original in History', async () => {
+  const { app, hash } = await shareReport();
+  const [original] = JSON.parse(app.storage.get(HISTORY));
+  // Even a link made by hand can't choose the id.
+  const data = JSON.parse(Buffer.from(hash.slice('#shared='.length), 'base64url'));
+  const forged = '#shared=' + Buffer.from(JSON.stringify({ ...data, id: original.id })).toString('base64url');
+  await new Promise(resolve => setTimeout(resolve, 2));
+  app.navigateToHash(forged);
+  saveShared(app);
+  const reports = JSON.parse(app.storage.get(HISTORY));
+  assert.equal(reports.length, 2);
+  assert.notEqual(reports[0].id, original.id);
+  assert.deepEqual(reports[1], original);
+});
+
+test("a copied report and an image description say that it is someone else's", async () => {
+  const { app: sender, hash } = await shareReport();
+  const app = loadApp({ initialHash: hash });
+  for (const [page, expected] of [[sender, false], [app, true]]) {
+    await page.element('#copyBtn').listeners.click();
+    assert.equal(/someone else's report/.test(page.copied.at(-1)), expected);
+    assert.equal(/SOMEONE ELSE’S REPORT/.test(page.evaluate('imageDescription(current.claims[0], current.isDemo)')), expected);
+  }
+});
+
+test('a shared report can be saved again after storage was full', async () => {
+  const { hash } = await shareReport();
+  const app = loadApp({ initialHash: hash, writeFails: true });
+  saveShared(app);
+  assert.match(app.element('#toast').textContent, /not saved/i);
+  assert.match(app.element('#reportNotes').innerHTML, /saveShared/);
+  assert.equal(app.location.hash, hash);
+});
+
+test('a damaged report link shows a message on the home page', async () => {
+  const { hash } = await shareReport();
+  for (const bad of ['#shared=', '#shared=%%%', hash.slice(0, -20)]) {
+    const app = loadApp({ initialHash: bad });
+    assert.equal(app.element('#home').classList.contains('active-view'), true);
+    assert.match(app.element('#toast').textContent, /damaged/);
+    assert.deepEqual(app.historyEntries, ['#home']);
+  }
+});
+
+test('the link stays in the dialog when the browser blocks copying', async () => {
+  const { app } = await shareReport({ copyFails: true });
+  assert.equal(app.element('#shareDialog').open, true);
+  assert.equal(app.element('#shareError').hidden, false);
+  assert.equal(app.element('#shareLink').selected, true);
+  app.element('#cancelShare').listeners.click();
+  assert.equal(app.element('#shareError').hidden, true);
+});
+
+test('a long link gets a warning, and a report that does not fit points to Copy report', () => {
+  const words = count => `The library opened ${'very '.repeat(count)}big rooms in 2026.`;
+  const long = loadApp();
+  long.element('#claimInput').value = words(400);
+  long.element('#analyzeBtn').listeners.click();
+  long.element('#shareBtn').listeners.click();
+  assert.equal(long.element('#longLink').hidden, false);
+  assert.match(long.element('#longLink').textContent, /Some apps cut long links/);
+
+  const tooLong = loadApp();
+  tooLong.element('#claimInput').value = words(6000);
+  tooLong.element('#analyzeBtn').listeners.click();
+  tooLong.element('#shareBtn').listeners.click();
+  assert.notEqual(tooLong.element('#shareDialog').open, true);
+  assert.match(tooLong.element('#toast').textContent, /Copy report/);
 });

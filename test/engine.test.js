@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { extractClaims, notEnglish, findMatches, findFlags, splitSentences, keywords, claimStatus, searchLinks, webAddress, toMarkdown, MAX_CLAIMS } = require('../engine.js');
+const { extractClaims, notEnglish, findMatches, findFlags, splitSentences, keywords, claimStatus, searchLinks, webAddress, toMarkdown, toLinkData, fromLinkData, MAX_CLAIMS, MAX_LINK_DATA } = require('../engine.js');
 
 const claimWith = (...relationships) => ({ text: 'x', flags: [], evidence: relationships.map(relationship => ({ title: 't', relationship })) });
 
@@ -304,4 +304,82 @@ test('the signs are the same as the marked words', () => {
   for (const text of ['Experts say it always works', 'Share this now!', 'It opened in 2019', 'A third of adults skip breakfast']) {
     assert.deepEqual([...new Set(findMatches(text).map(match => match.id))].sort(), findFlags(text).sort());
   }
+});
+
+// Packs any value the way toLinkData does, to play someone who writes a link by hand.
+const pack = value => Buffer.from(typeof value === 'string' ? value : JSON.stringify(value)).toString('base64url');
+const linkReport = (changes = {}, source = {}, claim = {}) => ({
+  v: 1, date: '2026-12-30T10:00:00.000Z', sourceUrl: 'https://posts.example/1', isDemo: false, notEnglish: false, pressure: false, skipped: 0,
+  claims: [{ text: 'Experts say it always works', opinion: false, query: 'works', evidence: [{ title: 'Study', url: 'https://a.example/', relationship: 'supports', excerpt: 'Café 😀', ...source }], ...claim }],
+  ...changes
+});
+
+test('a report keeps its claims, sources and statuses through a link', () => {
+  const report = { id: 'a1', title: 'A removed claim. The rest', ...linkReport({ skipped: 2, pressure: true }) };
+  report.claims[0].flags = findFlags(report.claims[0].text);
+  report.claims.push({ text: 'I love it', flags: [], opinion: true, query: '', evidence: [] });
+  const packed = toLinkData(report);
+  assert.match(packed, /^[\w-]+$/);
+  // The title holds the first words of the pasted text, which may include a claim that was removed.
+  assert.doesNotMatch(Buffer.from(packed, 'base64url').toString(), /removed/);
+  const { id, v, title, ...shown } = report;
+  assert.deepEqual(fromLinkData(packed), { ...shown, title: 'Experts say it always works' });
+  assert.equal(toMarkdown(fromLinkData(packed)), toMarkdown(report));
+});
+
+test('an example stays an example through a link', () => {
+  const report = fromLinkData(toLinkData(linkReport({ isDemo: true })));
+  assert.equal(report.isDemo, true);
+  assert.match(toMarkdown(report), /The sources are made up/);
+});
+
+test("someone else's report says so when it is copied again", () => {
+  const report = fromLinkData(toLinkData(linkReport()));
+  assert.doesNotMatch(toMarkdown(report), /someone else/i);
+  assert.match(toMarkdown({ ...report, shared: true }), /^# ClaimLens report\n\nThis is someone else's report, opened from a link\./);
+});
+
+test('a report saved by an older version can be shared', () => {
+  const packed = toLinkData({ date: '2026-12-01T10:00:00.000Z', claims: [{ text: 'It works', flags: [], evidence: [{ title: 't', relationship: 'supports' }] }] });
+  assert.equal(claimStatus(fromLinkData(packed).claims[0]).status, 'SUPPORTED');
+});
+
+test('a link keeps only http and https addresses', () => {
+  for (const url of ['javascript:alert(1)', ' JavaScript:alert(1)', 'data:text/html,<script>alert(1)</script>', 'file:///etc/passwd', 'nothing']) {
+    const report = fromLinkData(pack(linkReport({ sourceUrl: url }, { url })));
+    assert.equal(report.sourceUrl, '');
+    assert.equal(report.claims[0].evidence[0].url, '');
+  }
+});
+
+test('signs and statuses in a link are worked out again, and unknown fields are dropped', () => {
+  const report = fromLinkData(pack(linkReport({ id: 'x', shared: false, unsavedLink: '', title: 'x', skipped: '<b>' }, { extra: 1 }, { flags: ['<img>'], status: 'CONTRADICTED', text: 'Experts say\n# it always works' })));
+  assert.deepEqual(Object.keys(report).sort(), ['claims', 'date', 'isDemo', 'notEnglish', 'pressure', 'skipped', 'sourceUrl', 'title']);
+  assert.deepEqual(Object.keys(report.claims[0]).sort(), ['evidence', 'flags', 'opinion', 'query', 'text']);
+  assert.deepEqual(report.claims[0].flags, findFlags('Experts say # it always works'));
+  assert.equal(report.claims[0].text, 'Experts say # it always works');
+  assert.equal(report.skipped, 0);
+  assert.equal(claimStatus(report.claims[0]).status, 'SUPPORTED');
+});
+
+test('a damaged link or one with the wrong shape gives null', () => {
+  const good = pack(linkReport());
+  assert.ok(fromLinkData(good));
+  const bad = {
+    empty: '', cut: good.slice(0, -9), 'not base64': '%%%', 'not UTF-8': Buffer.from([0xff, 0xfe]).toString('base64url'), 'not JSON': pack('hello'),
+    null: pack('null'), number: pack('1'), 'newer version': pack(linkReport({ v: 2 })), 'no claims': pack(linkReport({ claims: [] })), 'claims as text': pack(linkReport({ claims: 'abc' })),
+    'null claim': pack(linkReport({ claims: [null] })), 'no text': pack(linkReport({}, {}, { text: '  ' })), 'text as a list': pack(linkReport({}, {}, { text: ['a'] })),
+    'no evidence list': pack(linkReport({}, {}, { evidence: undefined })), 'no source name': pack(linkReport({}, { title: '' })), 'key point as an object': pack(linkReport({}, { excerpt: {} })),
+    relationship: pack(linkReport({}, { relationship: 'proves' })), 'inherited relationship': pack(linkReport({}, { relationship: 'toString' })), date: pack(linkReport({ date: 'yesterday' }))
+  };
+  for (const [name, packed] of Object.entries(bad)) assert.equal(fromLinkData(packed), null, name);
+});
+
+test('a report over the limit gets no link, and a link over the limit is not read', () => {
+  const sized = length => linkReport({}, { excerpt: 'a'.repeat(length) });
+  let fits = 20000;
+  while (toLinkData(sized(fits + 1))) fits++;
+  assert.ok(toLinkData(sized(fits)).length <= MAX_LINK_DATA);
+  assert.ok(fromLinkData(toLinkData(sized(fits))));
+  assert.equal(fromLinkData(pack(sized(fits + 10))), null);
 });

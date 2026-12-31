@@ -52,7 +52,7 @@
     </section>
 
     <section id="report" class="view report-shell">
-      <div class="analysis-head"><button class="back-btn">← Check another post</button><button class="share-btn" id="copyBtn">Copy report</button></div>
+      <div class="analysis-head"><button class="back-btn">← Check another post</button><div class="share-actions"><button class="share-btn" id="shareBtn">Copy link</button><button class="share-btn" id="copyBtn">Copy report</button></div></div>
       <div class="report-title"><div><h2>Your report</h2><p id="reportDate"></p></div></div>
       <div class="summary-grid">
         <div class="summary-main"><strong id="claimTotal">0</strong><span>Claims found</span></div>
@@ -61,7 +61,7 @@
         <div class="count misleading"><strong id="misleadingCount">0</strong><span>Contradicted, disputed, out of date or missing context</span></div>
         <div class="count unverified"><strong id="unverifiedCount">0</strong><span>No evidence yet</span></div>
       </div>
-      <p class="basis-note">Each status comes only from the sources you add. A warning sign means "worth checking", not "false".</p>
+      <p class="basis-note">Each status comes only from the sources in the report. A warning sign means "worth checking", not "false".</p>
       <div id="reportNotes"></div>
       <div id="claimsList"></div>
       <section class="mutation" id="mutationSection">
@@ -112,6 +112,20 @@
       <div class="edit-actions">
         <button type="button" class="text-btn" id="cancelEdit">Cancel</button>
         <button type="submit" class="primary-btn">Save changes</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="shareDialog" aria-labelledby="shareTitle">
+    <form id="shareForm">
+      <h2 id="shareTitle">Share this report as a link</h2>
+      <p><strong>Anyone with the link can read the report.</strong> The whole report is inside the link. Nothing is uploaded, and you can't change or take back a link you have sent.</p>
+      <label class="field-label" for="shareLink">Link</label>
+      <input class="field" id="shareLink" readonly>
+      <p id="longLink" hidden></p>
+      <p id="shareError" role="alert" hidden>Your browser blocked copying. Copy the selected link instead.</p>
+      <div class="edit-actions">
+        <button type="button" class="text-btn" id="cancelShare">Cancel</button>
+        <button type="submit" class="primary-btn" autofocus>Copy link</button>
       </div>
     </form>
   </dialog>
