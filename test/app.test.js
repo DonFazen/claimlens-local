@@ -7,14 +7,14 @@ const ClaimLensEngine = require('../engine.js');
 
 // Run the actual page script with minimal DOM and storage stand-ins. The engine
 // is real; no browser dependency or external network is required by npm test.
-function loadApp({ writeFails = false, readFails = false, initialTheme = null, prefersDark = false, initialHash = '' } = {}) {
+function loadApp({ writeFails = false, readFails = false, initialTheme = null, prefersDark = false, initialHash = '', protocol = 'https:' } = {}) {
   const elements = new Map();
   const storage = new Map();
   if (initialTheme !== null) storage.set('claimlens-local-theme', initialTheme);
   const copied = [];
   let mediaListener = null;
   let hashListener = null;
-  const location = { hash: initialHash };
+  const location = { hash: initialHash, protocol, origin: 'https://claims.example', pathname: '/app/' };
   const historyEntries = [initialHash];
   const history = {
     pushState(_state, _title, url) {
@@ -40,6 +40,7 @@ function loadApp({ writeFails = false, readFails = false, initialTheme = null, p
           }
         },
         addEventListener(name, handler) { this.listeners[name] = handler; },
+        dispatchEvent(event) { this.listeners[event.type]?.({ target: this }); },
         querySelector: () => null,
         showModal() { this.open = true; },
         close() { this.open = false; },
@@ -72,7 +73,7 @@ function loadApp({ writeFails = false, readFails = false, initialTheme = null, p
     },
     navigator: { clipboard: { async writeText(value) { copied.push(value); } } },
     FormData: class { constructor(form) { return form.fields; } },
-    clearTimeout() {}, setTimeout() {}, structuredClone, URL
+    clearTimeout() {}, setTimeout() {}, structuredClone, URL, Event
   });
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../app.js'), 'utf8'), context);
   return {
@@ -213,6 +214,76 @@ test('missing report hash falls back to home and shows a clear message', () => {
   assert.equal(app.element('#home').classList.contains('active-view'), true);
   assert.equal(app.location.hash, '#home');
   assert.match(app.element('#toast').textContent, /no longer available/i);
+});
+
+// Run the bookmark's code on a made-up page and return what it opened and said.
+function clickBookmark(app, selected) {
+  const opened = [];
+  const alerts = [];
+  const code = decodeURIComponent(app.element('#bookmarkLink').href.replace(/^javascript:/, ''));
+  const result = vm.runInNewContext(code, {
+    window: { getSelection: () => ({ toString: () => selected }), open: (...args) => { opened.push(args); } },
+    alert: message => alerts.push(message)
+  });
+  // A bookmark that returns a value replaces the page the reader is on.
+  assert.equal(result, undefined);
+  return { opened, alerts };
+}
+
+test('the bookmark opens ClaimLens with the selected text and waits for the reader', () => {
+  const selected = 'It\'s "100%" true & café #1 😀 <b>bold</b>\nSecond line + more.';
+  const { opened, alerts } = clickBookmark(loadApp(), `  ${selected}\n`);
+  assert.deepEqual(alerts, []);
+  assert.equal(opened.length, 1);
+  const [address, , features] = opened[0];
+  assert.equal(features, 'noopener');
+  const url = new URL(address);
+  assert.equal(url.origin + url.pathname, 'https://claims.example/app/');
+
+  const app = loadApp({ initialHash: url.hash });
+  assert.equal(app.element('#claimInput').value, selected);
+  assert.equal(app.element('#charCount').textContent, `${selected.length} characters`);
+  assert.deepEqual(app.historyEntries, ['#home']);
+  assert.equal(app.element('#home').classList.contains('active-view'), true);
+  assert.equal(app.element('#claimsList').innerHTML, '');
+  assert.equal(app.storage.size, 0);
+
+  app.element('#analyzeBtn').listeners.click();
+  assert.equal(app.element('#report').classList.contains('active-view'), true);
+});
+
+test('the bookmark asks for a selection when there is none', () => {
+  const { opened, alerts } = clickBookmark(loadApp(), ' \n ');
+  assert.deepEqual(opened, []);
+  assert.match(alerts[0], /select some text/i);
+});
+
+test('a copy opened from a file makes a bookmark for the live site', () => {
+  const { opened } = clickBookmark(loadApp({ protocol: 'file:' }), example);
+  assert.match(opened[0][0], /^https:\/\/steventeng2022\.github\.io\/claimlens-local\/#text=/);
+});
+
+test('text over the limit gets a message, and its address stays short', () => {
+  // Emoji are two units long, so a cut in the wrong place would break one in half.
+  const atLimit = '😀'.repeat(20000);
+  const fits = loadApp({ initialHash: new URL(clickBookmark(loadApp(), atLimit).opened[0][0]).hash });
+  assert.equal(fits.element('#claimInput').value, atLimit);
+
+  const [address] = clickBookmark(loadApp(), '😀'.repeat(90000)).opened[0];
+  assert.ok(address.length < 250000);
+  const app = loadApp({ initialHash: new URL(address).hash });
+  assert.equal(app.element('#claimInput').value, '');
+  assert.match(app.element('#toast').textContent, /over 20,000 characters/);
+  assert.deepEqual(app.historyEntries, ['#home']);
+});
+
+test('a badly encoded text link gets a message and keeps what is in the box', () => {
+  const app = loadApp();
+  app.element('#claimInput').value = example;
+  app.navigateToHash('#text=100%');
+  assert.match(app.element('#toast').textContent, /damaged/);
+  assert.equal(app.element('#claimInput').value, example);
+  assert.equal(app.location.hash, '#home');
 });
 
 test('text in another writing system gets a message and no report', () => {

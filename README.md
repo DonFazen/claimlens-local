@@ -19,6 +19,7 @@ It is based on [ClaimLens](https://github.com/steventeng2022/claimlens), a Tradi
 - Flags warning signs, such as unnamed sources, absolute wording, cause-and-effect claims, sensational wording and appeals to common knowledge, each with a question to answer. The words that caused a sign are marked in the claim.
 - Suggests search words and links to Google Fact Check, Snopes, Full Fact, Google Scholar and Wikipedia.
 - Sets each claim's status from the sources you add: supported, contradicted, sources disagree, missing context, out of date or no evidence yet.
+- Takes selected text from any page with a bookmark button. The **About** page has the link to drag to your bookmarks bar.
 - Copies the report as Markdown and keeps the last 12 reports in the browser.
 - Saves a selected claim as a local PNG, with its reader-added-source status (opinions are identified as not counted as a claim), up to three source names, an explicit no-verdict disclaimer, and an example marker where applicable. A matching text description can be copied or selected. Long text wraps; if a single image would be too large, the description is still available.
 
@@ -50,6 +51,7 @@ npm test
 - The rules match wording, not meaning. They miss some claims and flag some harmless sentences. Accuracy has not been measured.
 - It reads English text only. It says so when a text looks like another language, but it can miss this in a short text.
 - It cannot read a web page from its address. Paste the text instead.
+- The bookmark button passes the text on in the part of the address after `#`. Browsers do not send that part to the server, but your browser's own history may keep it. It takes up to 20,000 characters.
 - Opening a search link sends the search words to that site. The page also loads fonts from Google Fonts.
 - Reports are saved in one browser only. If browser storage is unavailable or full, you can still edit and copy the current report, but it may not appear in History.
 

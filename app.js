@@ -6,6 +6,7 @@ const $$ = selector => [...document.querySelectorAll(selector)];
 const HISTORY_KEY = 'claimlens-local-history';
 const THEME_KEY = 'claimlens-local-theme';
 const HISTORY_LIMIT = 12;
+const LINK_TEXT_LIMIT = 20000;
 
 const DEMO_TEXT = 'New research proves that two cups of coffee a day improve memory by 40%, and it works for people of every age!';
 const DEMO_CLAIMS = [
@@ -432,6 +433,30 @@ function setInput(text) {
   $('#claimInput').focus();
 }
 $('#clearBtn').addEventListener('click', () => setInput(''));
+
+// The code behind the bookmark. It runs on the page the reader is on, so it can't
+// use anything from this file. It stops just past the limit to keep the address
+// short; textFromLink then tells the reader.
+function bookmarkCode(page) {
+  return `(() => {
+    const text = String(window.getSelection()).trim();
+    if (!text) { alert('Select some text on a page first, then click this bookmark.'); return; }
+    const part = [...text].slice(0, ${LINK_TEXT_LIMIT + 1}).join('');
+    window.open(${JSON.stringify(page + '#text=')} + encodeURIComponent(part), '_blank', 'noopener');
+  })()`;
+}
+// A web page can't open a file on the computer, so a local copy uses the live site.
+const bookmarkPage = /^https?:$/.test(location.protocol) ? location.origin + location.pathname : 'https://steventeng2022.github.io/claimlens-local/';
+$('#bookmarkLink').href = 'javascript:' + encodeURIComponent(bookmarkCode(bookmarkPage));
+
+function textFromLink(encoded) {
+  let text;
+  try { text = decodeURIComponent(encoded); }
+  catch { showToast('The text in that link is damaged. Paste it instead.'); return; }
+  if ([...text].length > LINK_TEXT_LIMIT) { showToast(`That text is over ${LINK_TEXT_LIMIT.toLocaleString('en')} characters. Select a shorter part.`); return; }
+  setInput(text);
+}
+
 $('#exampleBtn').addEventListener('click', () => { setInput(DEMO_TEXT); showToast('Example loaded'); });
 
 $('#claimsList').addEventListener('input', event => {
@@ -630,6 +655,12 @@ if (savedTheme === 'dark' || savedTheme === 'light') {
 function syncFromHash() {
   if (editor.open) editor.close();
   const hash = location.hash;
+  if (hash.startsWith('#text=')) {
+    history.replaceState(null, '', '#home');
+    route('home');
+    textFromLink(hash.slice('#text='.length));
+    return;
+  }
   const savedId = hash.match(/^#report=(.+)$/)?.[1];
   if (savedId) {
     const report = (current?.id === savedId && current) || loadHistory().find(item => item.id === savedId);
