@@ -77,6 +77,7 @@ function loadApp({ writeFails = false, readFails = false, initialTheme = null, p
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../app.js'), 'utf8'), context);
   return {
     element, document, storage, copied, location, historyEntries,
+    evaluate: script => vm.runInContext(script, context),
     triggerColorSchemeChange: matches => mediaListener?.({ matches }),
     navigateToHash(hash) {
       location.hash = hash;
@@ -87,11 +88,11 @@ function loadApp({ writeFails = false, readFails = false, initialTheme = null, p
 
 const example = 'The imaginary library opened a new reading room.';
 
-function submitSource(app) {
+function submitSource(app, fields = { title: 'Sample source', url: '', relationship: 'supports', excerpt: '' }) {
   app.element('#claimsList').listeners.submit({
     preventDefault() {},
     target: {
-      fields: Object.entries({ title: 'Sample source', url: '', relationship: 'supports', excerpt: '' }),
+      fields: Object.entries(fields),
       closest: () => ({ dataset: { claim: '0' } })
     }
   });
@@ -390,4 +391,115 @@ test('an edit is still copyable when storage is blocked', async () => {
   assert.match(app.element('#claimsList').innerHTML, /Local &lt;edition&gt;/);
   await app.element('#copyBtn').listeners.click();
   assert.match(app.copied[0], /Local <edition>/);
+});
+
+test('a claim offers image export and a description limited to the first three source names', async () => {
+  const app = loadApp();
+  app.element('#claimInput').value = example;
+  app.element('#analyzeBtn').listeners.click();
+  for (const [title, relationship] of [
+    ['Sample A', 'supports'], ['Sample B', 'context'], ['Sample C', 'outdated'],
+    ['Sample D', 'contradicts']
+  ]) {
+    submitSource(app, { title, relationship, url: '', excerpt: '' });
+  }
+  const html = app.element('#claimsList').innerHTML;
+  assert.match(html, /data-action="save-image">Save image<\/button>/);
+  const description = html.match(/<textarea[^>]*id="image-description-0"[^>]*>([\s\S]*?)<\/textarea>/)?.[1];
+  assert.ok(description);
+  assert.match(description, /imaginary library opened a new reading room/);
+  assert.match(description, /Sources disagree/);
+  for (const title of ['Sample A', 'Sample B', 'Sample C']) assert.match(description, new RegExp(title));
+  assert.doesNotMatch(description, /Sample D/);
+  assert.match(description, /Each status comes from the sources the reader added\. It is not a verdict\./);
+  assert.doesNotMatch(description, /EXAMPLE REPORT/);
+
+  const button = { dataset: { action: 'copy-image-description' }, closest: () => ({ dataset: { claim: '0' } }) };
+  await app.element('#claimsList').listeners.click({ target: { closest: () => button } });
+  assert.match(app.copied[0], /Each status comes from the sources the reader added/);
+  assert.doesNotMatch(app.copied[0], /Sample D/);
+});
+
+test('example image descriptions mark the report as an example', () => {
+  const app = loadApp();
+  app.element('#claimInput').value = app.evaluate('DEMO_TEXT');
+  app.element('#analyzeBtn').listeners.click();
+  const html = app.element('#claimsList').innerHTML;
+  const description = html.match(/<textarea[^>]*id="image-description-0"[^>]*>([\s\S]*?)<\/textarea>/)?.[1];
+  assert.ok(description);
+  assert.match(description, /EXAMPLE REPORT/);
+  assert.match(description, /Each status comes from the sources the reader added\. It is not a verdict\./);
+});
+
+test('long words wrap without losing characters', () => {
+  const app = loadApp();
+  const word = 'abcdefghijklmno'.repeat(4);
+  const lines = Array.from(app.evaluate(`wrapImageText({ measureText: text => ({ width: [...text].length * 10 }) }, ${JSON.stringify(word)}, 100)`));
+  assert.equal(lines.join(''), word);
+  assert.ok(lines.every(line => [...line].length <= 10));
+  assert.ok(lines.length > 1);
+});
+
+test('image description identifies automatic opinions without attributing them to sources', () => {
+  const app = loadApp();
+  app.element('#claimInput').value = 'I think this imaginary reading room is beautiful.';
+  app.element('#analyzeBtn').listeners.click();
+  assert.equal(app.evaluate('current.claims[0].opinion'), true);
+  const description = app.evaluate('imageDescription(current.claims[0], current.isDemo)');
+  assert.match(description, /Status: Opinion \(not counted as a claim\)/);
+  assert.doesNotMatch(description, /Status from reader-added sources: Opinion/);
+  assert.match(description, /Source names: none added\./);
+  assert.match(description, /Each status comes from the sources the reader added\. It is not a verdict\./);
+});
+
+test('manually marked opinions preserve sources without attributing opinion status to them', () => {
+  const app = loadApp();
+  app.element('#claimInput').value = example;
+  app.element('#analyzeBtn').listeners.click();
+  submitSource(app);
+  const button = { dataset: { action: 'toggle-opinion' }, closest: () => ({ dataset: { claim: '0' } }) };
+  function toggleOpinion() {
+    app.element('#claimsList').listeners.click({ target: { closest: () => button } });
+  }
+  const description = () => app.evaluate('imageDescription(current.claims[0], current.isDemo)');
+  assert.match(description(), /Status from reader-added sources: Supported/);
+  toggleOpinion();
+  assert.match(description(), /Status: Opinion \(not counted as a claim\)/);
+  assert.doesNotMatch(description(), /Status from reader-added sources: Opinion/);
+  assert.match(description(), /Sample source/);
+  toggleOpinion();
+  assert.match(description(), /Status from reader-added sources: Supported/);
+});
+
+test('edited and split claims export their current text and only their own sources', async () => {
+  const app = loadApp();
+  app.element('#claimInput').value = example;
+  app.element('#analyzeBtn').listeners.click();
+  submitSource(app);
+  openEditor(app);
+  const first = app.element('#firstClaim');
+  first.value = 'The imaginary library sold 40 tickets and is always open';
+  first.selectionStart = first.value.indexOf('and');
+  app.element('#splitClaim').listeners.click();
+  app.element('#secondClaim').value = 'The imaginary library is always open';
+  saveEdit(app);
+
+  const firstDescription = app.evaluate('imageDescription(current.claims[0], current.isDemo)');
+  const secondDescription = app.evaluate('imageDescription(current.claims[1], current.isDemo)');
+  assert.match(firstDescription, /Claim: The imaginary library sold 40 tickets/);
+  assert.match(firstDescription, /Sample source/);
+  assert.doesNotMatch(firstDescription, /reading room|always open/);
+  assert.match(secondDescription, /Claim: The imaginary library is always open/);
+  assert.match(secondDescription, /Source names: none added/);
+  assert.doesNotMatch(secondDescription, /Sample source|40 tickets/);
+  assert.match(app.element('#claimsList').innerHTML, /<mark>40 tickets|<mark>40<sup/);
+  assert.match(app.element('#claimsList').innerHTML, /<mark>always<sup/);
+
+  const [saved] = JSON.parse(app.storage.get('claimlens-local-history'));
+  const later = loadApp();
+  later.storage.set('claimlens-local-history', JSON.stringify([saved]));
+  later.navigateToHash(`#report=${saved.id}`);
+  const button = { dataset: { action: 'copy-image-description' }, closest: () => ({ dataset: { claim: '1' } }) };
+  await later.element('#claimsList').listeners.click({ target: { closest: () => button } });
+  assert.equal(later.copied[0], secondDescription);
 });
