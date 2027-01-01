@@ -47,8 +47,8 @@ body.dark .input-card{border-color:#46554d}
 .checks strong{color:#965015}
 .checks .found{display:block;color:var(--muted);overflow-wrap:anywhere}
 /* Underlined as well as tinted, so colour is not the only cue. */
-.claim-top mark{color:inherit;background:#fff1c4;text-decoration:underline 2px #c96a26;text-underline-offset:4px;-webkit-box-decoration-break:clone;box-decoration-break:clone}
-.claim-top sup{display:inline-block;padding:0 2px;font:700 11px/1 'Noto Sans',sans-serif;vertical-align:super;text-decoration:none;user-select:none;-webkit-user-select:none}
+.claim-top mark,.practice-post mark{color:inherit;background:#fff1c4;text-decoration:underline 2px #c96a26;text-underline-offset:4px;-webkit-box-decoration-break:clone;box-decoration-break:clone}
+.claim-top sup,.practice-post sup{display:inline-block;padding:0 2px;font:700 11px/1 'Noto Sans',sans-serif;vertical-align:super;text-decoration:none;user-select:none;-webkit-user-select:none}
 .search-row{margin-bottom:26px}
 .search-row .field{max-width:360px}
 .search-links{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
@@ -81,7 +81,7 @@ body.dark .input-card{border-color:#46554d}
 body.dark .status.contradicted{color:#ffb8ae;background:#4a211c}
 body.dark .status.opinion{color:#d4ddd8;background:#2a3530}
 body.dark .checks strong{color:#ffd29f}
-body.dark .claim-top mark{background:#4b2d18;text-decoration-color:#ffd29f}
+body.dark .claim-top mark,body.dark .practice-post mark{background:#4b2d18;text-decoration-color:#ffd29f}
 body.dark .toast{color:var(--paper)}
 /* A backdrop-filter would pin the fixed bottom menu to the top bar instead of the screen. */
 @media(max-width:800px){.topbar{backdrop-filter:none;background:var(--paper)}body.dark .topbar{background:var(--paper)}.icon-btn{margin-left:auto}.checks li{grid-template-columns:1fr;gap:2px}.add-source form{grid-template-columns:1fr}}
@@ -106,6 +106,24 @@ body.dark .compare-texts del{color:#ffb8ae}
 .compare-lists ul{margin:0;padding-left:18px}
 .compare-lists p{margin:0;color:var(--muted)}
 @media(max-width:800px){.compare-inputs,.compare-texts,.compare-lists{grid-template-columns:1fr}.topbar nav a{padding:20px 6px}}
+#practiceRound{max-width:760px}
+#practiceRound h2,#practiceRound h3{scroll-margin-top:92px}
+#practiceRound h2{font-size:28px}
+#practiceRound h3{font-size:24px;margin-bottom:14px}
+#practiceRound .primary-btn{max-width:260px}
+.practice-post{margin:16px 0 26px;padding:22px 24px;border:1px solid var(--line);border-left:4px solid var(--green);background:var(--white);font-size:19px;overflow-wrap:anywhere}
+.practice-score{font-size:19px;font-weight:700}
+#practiceForm fieldset{border:0;margin:0;padding:0}
+#practiceForm legend{padding:0;margin-bottom:12px;font-weight:700}
+.practice-signs{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.practice-signs label{display:flex;align-items:center;gap:10px;padding:10px 14px;border:1px solid var(--line);background:var(--white);font-size:15px;cursor:pointer}
+.practice-signs label:has(:checked){border-color:var(--green)}
+.practice-signs input{flex:none;width:18px;height:18px;margin:0;accent-color:var(--green)}
+.checks small{display:block;font-size:12px;font-weight:600;color:var(--muted)}
+.practice-answer{display:flex;flex-wrap:wrap;align-items:center;gap:12px 16px;margin-top:20px}
+.practice-answer .share-btn{margin:0}
+@media(max-width:480px){.practice-signs{grid-template-columns:1fr}}
+@media(max-width:359px){.topbar nav a{padding:20px 4px;font-size:13px}}
 .simple-head h1{margin-right:auto}
 .backup{display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px;margin:24px 0}
 .backup p{flex-basis:100%;margin:0;font-size:13px;color:var(--muted)}
@@ -138,5 +156,5 @@ body.dark .status.misleading{color:#965015;background:var(--yellow)}
 body.dark .status.unverified,body.dark .status.opinion{color:#5f6864;background:#edf0ee}
 body.dark .status.contradicted{color:var(--red);background:#fbe9e6}
 body.dark .checks strong{color:#965015}
-body.dark .claim-top mark{background:#fff1c4;text-decoration-color:#c96a26}
+body.dark .claim-top mark,body.dark .practice-post mark{background:#fff1c4;text-decoration-color:#c96a26}
 }

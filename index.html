@@ -14,7 +14,7 @@
   <header class="topbar">
     <a class="brand" href="#home" aria-label="ClaimLens home"><span class="brand-mark">C</span><span>ClaimLens</span></a>
     <nav aria-label="Main">
-      <a class="active" aria-current="page" href="#home">Check a post</a><a href="#compare">Compare</a><a href="#history">History</a><a href="#about">About</a>
+      <a class="active" aria-current="page" href="#home">Check a post</a><a href="#compare">Compare</a><a href="#practice">Practice</a><a href="#history">History</a><a href="#about">About</a>
     </nav>
     <button class="icon-btn" id="themeBtn" aria-label="Switch between light and dark">◐</button>
   </header>
@@ -98,6 +98,12 @@
       </section>
     </section>
 
+    <section id="practice" class="view simple-view">
+      <div class="simple-head"><h1>Practice: spot the warning signs</h1></div>
+      <p class="compare-lede">Read a made-up post and tick what is worth checking. Then see what ClaimLens found and the question behind each sign. The game never asks whether a post is true.</p>
+      <div id="practiceRound"></div>
+    </section>
+
     <section id="history" class="view simple-view">
       <div class="simple-head"><h1>History</h1><p>Your last 12 reports, saved only in this browser.</p></div>
       <div class="backup">
@@ -161,6 +167,7 @@
   <div class="toast" id="toast" role="status"></div>
   <script src="rules.js"></script>
   <script src="engine.js"></script>
+  <script src="posts.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

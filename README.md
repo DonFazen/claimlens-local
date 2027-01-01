@@ -22,6 +22,7 @@ It is based on [ClaimLens](https://github.com/steventeng2022/claimlens), a Tradi
 - Takes selected text from any page with a bookmark button. The **About** page has the link to drag to your bookmarks bar.
 - Copies the report as a link that opens the same report in another browser. The whole report is inside the link, so there is no server. A report from a link is marked as someone else's and saved only if you choose to.
 - Compares a post with its source on the **Compare** page: words that differ, numbers only in the post, careful words that are gone and new warning signs. It takes up to 5,000 characters for each text and saves nothing.
+- Has a **Practice** page: read a made-up post, tick what is worth checking, and see what ClaimLens found. A round has six posts. Only your best score is saved, in this browser.
 - Copies the report as Markdown and keeps the last 12 reports in the browser.
 - Saves all reports as one backup file on the **History** page and restores them there or in another browser. Restoring adds the reports that are missing and never removes one. If they do not all fit, it asks first.
 - Saves a selected claim as a local PNG, with its reader-added-source status (opinions are identified as not counted as a claim), up to three source names, an explicit no-verdict disclaimer, and an example marker where applicable. A matching text description can be copied or selected. Long text wraps; if a single image would be too large, the description is still available.
@@ -45,9 +46,12 @@ npm test
 | `rules.js` | The warning signs, written as a list that is easy to add to |
 | `engine.js` | Splits text, applies the rules, works out statuses and search links. No page code. |
 | `app.js` | The page: rendering, forms and saved reports |
-| `test/` | Tests for the rules and the engine |
+| `posts.js` | The made-up posts for the Practice page |
+| `test/` | Tests for the rules, the engine, the page and the practice posts |
 
 **To add a warning sign,** add one entry to `rules.js` and its example sentences to `test/rules.test.js`. The tests fail if a rule has no examples.
+
+**To add a practice post,** add it to `posts.js`, above the two posts without signs.
 
 ## Limits
 

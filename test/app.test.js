@@ -4,10 +4,11 @@ const vm = require('node:vm');
 const fs = require('node:fs');
 const path = require('node:path');
 const ClaimLensEngine = require('../engine.js');
+const ClaimLensPosts = require('../posts.js');
 
 // Run the actual page script with minimal DOM and storage stand-ins. The engine
 // is real; no browser dependency or external network is required by npm test.
-function loadApp({ writeFails = false, readFails = false, initialTheme = null, prefersDark = false, initialHash = '', protocol = 'https:', copyFails = false, confirms = true } = {}) {
+function loadApp({ writeFails = false, readFails = false, initialTheme = null, prefersDark = false, initialHash = '', protocol = 'https:', copyFails = false, confirms = true, posts = ClaimLensPosts } = {}) {
   const questions = [];
   const downloads = [];
   const elements = new Map();
@@ -55,7 +56,7 @@ function loadApp({ writeFails = false, readFails = false, initialTheme = null, p
   }
   const document = {
     querySelector: element, getElementById: id => element('#' + id),
-    querySelectorAll: selector => selector === '.view' ? ['#home', '#report', '#compare', '#history', '#about'].map(element) : [],
+    querySelectorAll: selector => selector === '.view' ? ['#home', '#report', '#compare', '#practice', '#history', '#about'].map(element) : [],
     body: element('body')
   };
   element('#home').classList.add('active-view');
@@ -64,7 +65,7 @@ function loadApp({ writeFails = false, readFails = false, initialTheme = null, p
     setItem(key, value) { if (writeFails) throw new Error('QuotaExceededError'); storage.set(key, value); }
   };
   const context = vm.createContext({
-    ClaimLensEngine, document, localStorage, location,
+    ClaimLensEngine, ClaimLensPosts: posts, document, localStorage, location,
     history,
     window: {
       scrollTo() {},
@@ -243,6 +244,103 @@ test('comparing asks for a missing text and refuses one that is too long', () =>
   assert.equal(app.document.activeElement, app.element('#originalText'));
   assert.match(app.element('#toast').textContent, /5,000/);
   assert.equal(app.element('#compareOutput').innerHTML, '');
+});
+
+const practice = app => app.element('#practiceRound').innerHTML;
+const pressPractice = (app, action) => app.element('#practiceRound').listeners.click({ target: { closest: () => ({ dataset: { action } }) } });
+const answerPost = (app, signs) => !signs.length ? pressPractice(app, 'nothing') : app.element('#practiceRound').listeners.submit({ preventDefault() {}, target: { fields: signs.map(id => ['sign', id]) } });
+const shownPost = app => ClaimLensPosts.find(post => practice(app).includes(post.replaceAll("'", '&#39;')));
+
+// Plays one round with the answers that pick(signs) returns, and returns the posts that were shown.
+function playRound(app, pick) {
+  const shown = [];
+  pressPractice(app, 'start-round');
+  while (!practice(app).includes('Round finished')) {
+    const post = shownPost(app);
+    shown.push(post);
+    answerPost(app, pick(ClaimLensEngine.findFlags(post)));
+    pressPractice(app, 'next-post');
+  }
+  return shown;
+}
+
+test('a practice round shows six posts, one of them without signs, and the next round shows the others', () => {
+  const app = loadApp({ initialHash: '#practice' });
+  assert.equal(app.element('#practice').classList.contains('active-view'), true);
+  const rounds = [playRound(app, signs => signs), playRound(app, signs => signs)];
+  for (const shown of rounds) {
+    assert.equal(shown.length, 6);
+    assert.equal(shown.filter(post => !ClaimLensEngine.findFlags(post).length).length, 1);
+  }
+  assert.equal(new Set(rounds.flat()).size, ClaimLensPosts.length);
+  assert.equal(new Set(playRound(app, signs => signs)).size, 6);
+});
+
+test('no post comes twice in a round when the posts do not divide evenly', () => {
+  const app = loadApp({ posts: ClaimLensPosts.slice(3) });
+  for (let i = 0; i < 20; i++) assert.equal(new Set(playRound(app, () => [])).size, 6);
+});
+
+test('the answer marks the words and says which signs were spotted, missed or not found', () => {
+  const app = loadApp();
+  app.evaluate("round = { posts: ['Experts say the old mill is completely safe.', 'Bring a coat.'], step: 0, picked: null, points: 0, total: 0 }; showPractice()");
+  assert.equal(app.document.activeElement, app.element('#practiceRound h2'));
+  assert.doesNotMatch(practice(app), /<mark>|Which study/);
+
+  answerPost(app, ['absolute', 'date']);
+  assert.equal(app.document.activeElement, app.element('#practiceRound h3'));
+  assert.match(practice(app), /You spotted 1 of 2 signs/);
+  assert.match(practice(app), /<mark>Experts say<sup aria-hidden="true">1<\/sup><\/mark>/);
+  assert.match(practice(app), /Unnamed source <small>You missed it<\/small><\/strong><span>Which study or expert is this\?/);
+  assert.match(practice(app), /Absolute wording <small>You spotted it/);
+  assert.match(practice(app), /You also ticked <strong>Date<\/strong>/);
+  assert.match(practice(app), /does not prove the post false/);
+
+  pressPractice(app, 'next-post');
+  answerPost(app, []);
+  assert.match(practice(app), /Right, ClaimLens found no warning signs either/);
+  assert.match(practice(app), /is not proven true/);
+  pressPractice(app, 'next-post');
+  // One sign spotted and one extra tick is 0 of 2, and the post without signs is 1 of 1.
+  assert.match(practice(app), /1 of 3 points \(33%\)/);
+});
+
+test('checking without a tick asks for one or for "Nothing stands out"', () => {
+  const app = loadApp();
+  pressPractice(app, 'start-round');
+  const before = practice(app);
+  app.element('#practiceRound').listeners.submit({ preventDefault() {}, target: { fields: [] } });
+  assert.equal(practice(app), before);
+  assert.match(app.element('#toast').textContent, /Nothing stands out/);
+  assert.match(before, /data-action="nothing">Nothing stands out</);
+});
+
+test('ticking everything or nothing does not win, and only the best score is stored', () => {
+  const app = loadApp();
+  const everything = ClaimLensEngine.RULES.map(rule => rule.id);
+  playRound(app, () => everything);
+  assert.match(practice(app), /You got 0 of \d+ points \(0%\)/);
+  playRound(app, signs => signs);
+  assert.match(practice(app), /\(100%\).*\s.*best score so far/);
+  playRound(app, () => []);
+  assert.match(practice(app), /You got 1 of \d+ points.*\s.*Your best score is 100%/);
+  assert.deepEqual([...app.storage], [['claimlens-local-practice-best', '100']]);
+});
+
+test('practice works without storage and ignores a damaged best score', () => {
+  const blocked = loadApp({ writeFails: true, readFails: true });
+  playRound(blocked, signs => signs);
+  assert.match(practice(blocked), /\(100%\).*\s.*this score is not saved/);
+
+  const app = loadApp();
+  for (const saved of ['101', '-1', '', '<b>']) {
+    app.storage.set('claimlens-local-practice-best', saved);
+    app.evaluate('renderPractice()');
+    assert.doesNotMatch(practice(app), /best score/);
+  }
+  app.storage.set('claimlens-local-practice-best', '64');
+  app.evaluate('renderPractice()');
+  assert.match(practice(app), /Your best score is 64%/);
 });
 
 test('missing report hash falls back to home and shows a clear message', () => {

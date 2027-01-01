@@ -1,14 +1,16 @@
-const { extractClaims, notEnglish, findMatches, claimStatus, searchLinks, webAddress, toMarkdown, toLinkData, fromLinkData, toBackup, fromBackup, reportsToAdd, RULES, RELATIONSHIPS, MAX_BACKUP } = ClaimLensEngine;
+const { extractClaims, notEnglish, findMatches, findFlags, claimStatus, searchLinks, webAddress, toMarkdown, toLinkData, fromLinkData, toBackup, fromBackup, reportsToAdd, RULES, RELATIONSHIPS, MAX_BACKUP } = ClaimLensEngine;
 
 const $ = selector => document.querySelector(selector);
 const $$ = selector => [...document.querySelectorAll(selector)];
 
 const HISTORY_KEY = 'claimlens-local-history';
 const THEME_KEY = 'claimlens-local-theme';
+const PRACTICE_KEY = 'claimlens-local-practice-best';
 const HISTORY_LIMIT = 12;
 const LINK_TEXT_LIMIT = 20000;
 const LONG_LINK = 2000;
 const COMPARE_LIMIT = 5000;
+const ROUND_SIZE = 6;
 // A web page can't open a file on the computer, so links from a local copy go to the live site.
 const SITE = /^https?:$/.test(location.protocol) ? location.origin + location.pathname : 'https://steventeng2022.github.io/claimlens-local/';
 
@@ -285,11 +287,12 @@ function claimTextHTML(claim) {
   return html;
 }
 
-function checksHTML(claim) {
+// On the Practice page, picked holds the signs that the reader ticked.
+function checksHTML(claim, picked) {
   const matches = matchesOf(claim);
   return signsOf(claim).map((rule, i) => {
     const words = [...new Set(matches.filter(match => match.id === rule.id).map(match => claim.text.slice(match.start, match.end)))];
-    return `<li><strong>${i + 1}. ${rule.label}</strong><span>${rule.ask}${words.length ? ` <span class="found">Found: ${words.map(word => `“${escapeHTML(word)}”`).join(', ')}</span>` : ''}</span></li>`;
+    return `<li><strong>${i + 1}. ${rule.label}${picked ? ` <small>${picked.includes(rule.id) ? 'You spotted it' : 'You missed it'}</small>` : ''}</strong><span>${rule.ask}${words.length ? ` <span class="found">Found: ${words.map(word => `“${escapeHTML(word)}”`).join(', ')}</span>` : ''}</span></li>`;
   }).join('');
 }
 
@@ -786,6 +789,137 @@ $('#compareForm').addEventListener('submit', event => {
   heading.focus();
 });
 
+// ---------- Practice ----------
+
+const practiceDecks = { signs: [], plain: [] };
+let round = null;
+
+function shuffle(items) {
+  const mixed = [...items];
+  for (let i = mixed.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [mixed[i], mixed[j]] = [mixed[j], mixed[i]];
+  }
+  return mixed;
+}
+
+// Takes posts the reader has not seen yet, and starts again when they run out.
+function drawPosts(kind, count) {
+  const deck = practiceDecks[kind];
+  if (deck.length < count) {
+    const posts = ClaimLensPosts.filter(post => !deck.includes(post) && Boolean(findFlags(post).length) === (kind === 'signs'));
+    deck.push(...shuffle(posts));
+  }
+  return deck.splice(0, count);
+}
+
+function bestScore() {
+  try {
+    const saved = localStorage.getItem(PRACTICE_KEY);
+    return /^(?:\d{1,2}|100)$/.test(saved) ? Number(saved) : null;
+  } catch { return null; }
+}
+
+function roundEndHTML() {
+  const score = Math.round(100 * round.points / round.total);
+  const best = bestScore();
+  let note = `Your best score is ${best}%.`;
+  if (best === null || score > best) {
+    note = 'This is your best score so far.';
+    try { localStorage.setItem(PRACTICE_KEY, String(score)); }
+    catch { note = 'Your browser blocked storage, so this score is not saved.'; }
+  }
+  return `<h2>Round finished</h2>
+    <p class="practice-score">You got ${round.points} of ${round.total} points (${score}%).</p>
+    <p>${note}</p>
+    <button class="primary-btn" type="button" data-action="start-round"><span>Play another round</span><b>→</b></button>`;
+}
+
+function answerHTML(post) {
+  const { picked } = round;
+  const flags = findFlags(post);
+  const spotted = flags.filter(id => picked.includes(id)).length;
+  const extra = RULES.filter(rule => picked.includes(rule.id) && !flags.includes(rule.id)).map(rule => `<strong>${rule.label}</strong>`);
+  const heading = flags.length
+    ? `You spotted ${spotted} of ${flags.length} ${flags.length === 1 ? 'sign' : 'signs'}`
+    : picked.length ? 'ClaimLens found no warning signs' : 'Right, ClaimLens found no warning signs either';
+  return `<h3>${heading}</h3>
+    ${flags.length ? `<ul class="checks">${checksHTML({ text: post, flags }, picked)}</ul>` : '<p>Not every post has a warning sign.</p>'}
+    ${extra.length ? `<p>You ${spotted ? 'also ' : ''}ticked ${extra.join(', ')}. ClaimLens did not find ${extra.length === 1 ? 'that' : 'those'} here. It only looks at the wording, so you may have noticed something it can't.</p>` : ''}
+    <p>${flags.length ? 'A sign means "worth checking". It does not prove the post false.' : 'A post without signs is not proven true.'}</p>
+    <button class="primary-btn" type="button" data-action="next-post"><span>${round.step + 1 < round.posts.length ? 'Next post' : 'See my score'}</span><b>→</b></button>`;
+}
+
+function questionHTML() {
+  return `<form id="practiceForm">
+      <fieldset><legend>What is worth checking?</legend>
+        <div class="practice-signs">${RULES.map(rule => `<label><input type="checkbox" name="sign" value="${rule.id}"> ${rule.label}</label>`).join('')}</div>
+      </fieldset>
+      <div class="practice-answer">
+        <button class="primary-btn" type="submit"><span>Check my answer</span><b>→</b></button>
+        <button class="share-btn" type="button" data-action="nothing">Nothing stands out</button>
+      </div>
+    </form>`;
+}
+
+function renderPractice() {
+  let html;
+  if (!round) {
+    const best = bestScore();
+    html = `<p>A round has ${ROUND_SIZE} posts and takes about two minutes. You get a point for each sign you spot and lose one for each extra tick. A post without signs gives a point for “Nothing stands out”.</p>
+      ${best === null ? '' : `<p>Your best score is ${best}%.</p>`}
+      <button class="primary-btn" type="button" data-action="start-round"><span>Start</span><b>→</b></button>`;
+  } else if (round.step === round.posts.length) {
+    html = roundEndHTML();
+  } else {
+    const post = round.posts[round.step];
+    html = `<h2>Post ${round.step + 1} of ${round.posts.length}</h2>
+      <blockquote class="practice-post">${round.picked ? claimTextHTML({ text: post, flags: findFlags(post) }) : escapeHTML(post)}</blockquote>
+      ${round.picked ? answerHTML(post) : questionHTML()}`;
+  }
+  $('#practiceRound').innerHTML = html;
+}
+
+function showPractice() {
+  renderPractice();
+  const heading = $(round.picked ? '#practiceRound h3' : '#practiceRound h2');
+  heading.tabIndex = -1;
+  heading.focus();
+}
+
+function checkAnswer(picked) {
+  const flags = findFlags(round.posts[round.step]);
+  const spotted = flags.filter(id => picked.includes(id)).length;
+  round.picked = picked;
+  round.points += flags.length ? Math.max(0, 2 * spotted - picked.length) : Number(!picked.length);
+  round.total += flags.length || 1;
+  showPractice();
+}
+
+$('#practiceRound').addEventListener('submit', event => {
+  event.preventDefault();
+  const picked = [...new FormData(event.target)].map(([, id]) => id);
+  if (picked.length) checkAnswer(picked);
+  else showToast('Tick what is worth checking, or choose “Nothing stands out”.');
+});
+
+$('#practiceRound').addEventListener('click', event => {
+  const action = event.target.closest('[data-action]')?.dataset.action;
+  if (action === 'nothing') {
+    checkAnswer([]);
+    return;
+  }
+  if (action === 'start-round') {
+    round = { posts: shuffle([...drawPosts('signs', ROUND_SIZE - 1), ...drawPosts('plain', 1)]), step: 0, picked: null, points: 0, total: 0 };
+  } else if (action === 'next-post') {
+    round.step++;
+    round.picked = null;
+  } else return;
+  showPractice();
+});
+
+renderPractice();
+
 function sameHash(a, b) {
   const norm = value => (!value || value === '#home') ? '#home' : value;
   return norm(a) === norm(b);
@@ -864,7 +998,7 @@ function syncFromHash() {
     }
     return;
   }
-  if (['#compare', '#history', '#about'].includes(hash)) {
+  if (['#compare', '#practice', '#history', '#about'].includes(hash)) {
     route(hash.slice(1));
     return;
   }
