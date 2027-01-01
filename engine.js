@@ -281,20 +281,100 @@
     return { text, flags, opinion: isOpinion(text, flags), query: keywords(text), evidence: [] };
   }
 
+  // Find complete outer double quotes before splitting their sentences. A new
+  // opening mark at the start of a paragraph can continue the same quotation.
+  function* completeQuotes(text) {
+    const stack = [];
+    let start = 0, continuation = [], atLineStart = true, slashes = 0;
+    for (let i = 0; i < text.length; i++) {
+      const mark = text[i];
+      const paragraphStart = atLineStart;
+      if (/[\r\n\u2028\u2029]/.test(mark)) {
+        atLineStart = true;
+      } else if (/\S/.test(mark)) {
+        // An ordinary paragraph after an unclosed quote is not quoted speech.
+        if (paragraphStart && stack.length && mark !== stack[0]) stack.length = 0;
+        atLineStart = false;
+      }
+      if (mark === '\\') { slashes++; continue; }
+      const escaped = slashes % 2 !== 0;
+      slashes = 0;
+      if (!/["“”]/.test(mark) || escaped) continue;
+      const before = text[i - 1] || ' ';
+      const after = text[i + 1] || ' ';
+      const opens = mark === '“' || (mark === '"' && /[\s:;,(\[—–-]/.test(before) && /\S/.test(after));
+      const closes = mark === '”' || (mark === '"' && /\S/.test(before) && /[^\p{L}\p{N}]/u.test(after));
+      if (!stack.length) {
+        if (opens) { start = i; continuation = []; stack.push(mark); }
+      } else if (paragraphStart && stack.length === 1 && opens && stack[0] === mark) {
+        continuation.push(i);
+      } else if (closes && stack.at(-1) === (mark === '”' ? '“' : '"')) {
+        stack.pop();
+        if (!stack.length) {
+          const parts = [];
+          let from = start + 1;
+          for (const at of continuation) { parts.push(text.slice(from, at)); from = at + 1; }
+          parts.push(text.slice(from, i));
+          yield { start, end: i + 1, body: parts.join('') };
+        }
+      } else if (opens) {
+        stack.push(mark);
+      }
+    }
+  }
+
+  // Recognize simple speech attributions, not an arbitrary sentence containing
+  // the word "said". Pronouns do not establish a speaker's identity.
+  const SPEAKER = String.raw`(?:(?:[Tt]he|[Aa]n?)[ \t]+[\p{L}'’-]{1,64}(?:[ \t]+[\p{L}'’-]{1,64}){0,2}|\p{Lu}[\p{L}'’-]{0,63}(?:[ \t]+\p{Lu}[\p{L}'’-]{0,63}){0,3}|[Hh]e|[Ss]he|[Tt]hey|[Ww]e|I)`;
+  const SAID = String.raw`(?:(${SPEAKER})[ \t]+[Ss]aid|[Ss]aid[ \t]+(${SPEAKER}))`;
+  const BEFORE_QUOTE = new RegExp(String.raw`(^|[.!?…\r\n\u2028\u2029])[ \t]*${SAID}[ \t]*(?:[:,][ \t]*)?$`, 'u');
+  const AFTER_QUOTE = new RegExp(String.raw`[ \t]*(?:,[ \t]*)?${SAID}[ \t]*(?:[.!?…]|(?=$|[\r\n\u2028\u2029]))`, 'uy');
+
+  function claimSentences(text) {
+    const sentences = [];
+    let cursor = 0;
+    const ordinary = part => {
+      for (const sentence of splitSentences(part)) sentences.push({ sentence });
+    };
+    for (const { start, end, body } of completeQuotes(text)) {
+      // Leave the existing wording of single-sentence quotations unchanged.
+      const parts = splitSentences(body.replace(/,\s*$/, ''));
+      if (parts.length < 2) continue;
+      let before = text.slice(cursor, start);
+      const leading = BEFORE_QUOTE.exec(before);
+      // Do not detach an embedded quotation from its surrounding statement.
+      if (!leading && !/(?:^|[.!?…:\r\n\u2028\u2029])[ \t]*$/.test(before)) continue;
+      if (leading) before = before.slice(0, leading.index + leading[1].length);
+      ordinary(before);
+      AFTER_QUOTE.lastIndex = end;
+      const trailing = AFTER_QUOTE.exec(text);
+      cursor = trailing ? AFTER_QUOTE.lastIndex : end;
+      const first = leading && (leading[2] || leading[3]);
+      const last = trailing && (trailing[1] || trailing[2]);
+      const speaker = first && last && first.toLowerCase() !== last.toLowerCase() ? '' : first || last;
+      const identified = speaker && !/^(?:he|she|they|we|I)$/i.test(speaker);
+      for (const sentence of parts) {
+        sentences.push({ sentence, quoted: true, ...(identified ? { speaker } : {}) });
+      }
+    }
+    ordinary(text.slice(cursor));
+    return sentences;
+  }
+
   function extractClaims(text) {
     const seen = new Set();
-    const candidates = splitSentences(text)
-      .map(claimFromSentence)
-      .filter(sentence => !NAVIGATION.test(sentence))
-      .filter(sentence => {
-        if (wordsIn(sentence).length < MIN_WORDS) return false;
-        const key = sentence.replace(/[.!…]+$/, '').toLowerCase();
+    const candidates = claimSentences(text)
+      .map(({ sentence, ...source }) => ({ text: claimFromSentence(sentence), ...source }))
+      .filter(claim => !NAVIGATION.test(claim.text))
+      .filter(({ text }) => {
+        if (wordsIn(text).length < MIN_WORDS) return false;
+        const key = text.replace(/[.!…]+$/, '').toLowerCase();
         if (seen.has(key)) return false;
         seen.add(key);
         return true;
       })
-      .map((sentence, order) => {
-        const claim = newClaim(sentence);
+      .map(({ text, ...source }, order) => {
+        const claim = { ...newClaim(text), ...source };
         const weight = RULES.filter(rule => claim.flags.includes(rule.id)).reduce((sum, rule) => sum + rule.weight, 0);
         return { order, weight, ...claim };
       });
@@ -303,8 +383,11 @@
     const checkable = candidates.filter(claim => claim.flags.join() !== 'pressure');
     const chosen = new Set([...checkable].sort((a, b) => b.weight - a.weight || a.order - b.order).slice(0, MAX_CLAIMS));
     const kept = checkable.filter(claim => chosen.has(claim)).map(({ order, weight, ...claim }) => claim);
-    const more = checkable.filter(claim => !chosen.has(claim)).slice(0, MAX_MORE).map(claim => claim.text);
-    return { claims: kept, skipped: checkable.length - kept.length, more, pressure };
+    const extra = checkable.filter(claim => !chosen.has(claim)).slice(0, MAX_MORE);
+    const result = { claims: kept, skipped: checkable.length - kept.length, more: extra.map(claim => claim.text), pressure };
+    // Keep the existing string list. null means unquoted, '' means speaker unknown.
+    if (extra.some(claim => claim.quoted)) result.moreSpeakers = extra.map(claim => claim.quoted ? claim.speaker || '' : null);
+    return result;
   }
 
   function claimStatus(claim) {
@@ -338,6 +421,7 @@
     if (report.sourceUrl) lines.push(`Original post: ${report.sourceUrl}`, '');
     report.claims.forEach((claim, index) => {
       lines.push(`## ${index + 1}. ${claim.text}`, '', `Status: ${claimStatus(claim).label}`, '');
+      if (claim.quoted) lines.push(`Quoted statement: ${claim.speaker || 'speaker not identified'}`, '');
       for (const item of claim.evidence) {
         lines.push(`- [${RELATIONSHIPS[item.relationship]}] ${item.title}${item.url ? ` ${item.url}` : ''}`);
         if (item.excerpt) lines.push(`  ${item.excerpt}`);
@@ -352,7 +436,7 @@
   function toLinkData(report) {
     const data = {
       v: 1, date: report.date, sourceUrl: report.sourceUrl, isDemo: report.isDemo, notEnglish: report.notEnglish, pressure: report.pressure, skipped: report.skipped,
-      claims: report.claims.map(({ text, opinion, query, evidence }) => ({ text, opinion, query, evidence }))
+      claims: report.claims.map(({ text, opinion, query, evidence, quoted, speaker }) => ({ text, opinion, query, evidence, quoted, speaker }))
     };
     const bytes = new TextEncoder().encode(JSON.stringify(data));
     if (bytes.length > MAX_LINK_DATA) return '';
@@ -384,6 +468,7 @@
       claims: data.claims.map(claim => {
         const text = required(claim.text);
         return {
+          ...(claim.quoted === true ? { quoted: true, speaker: line(claim.speaker) } : {}),
           text, flags: findFlags(text), opinion: claim.opinion === true, query: line(claim.query),
           evidence: claim.evidence.map(item => {
             if (!Object.hasOwn(RELATIONSHIPS, item.relationship)) throw new TypeError('Unknown relationship');
@@ -418,6 +503,9 @@
     if (data.more !== undefined) {
       if (data.more.length > MAX_MORE) throw new RangeError('Too many sentences');
       saved.more = data.more.map(required);
+      if (Array.isArray(data.moreSpeakers) && data.moreSpeakers.length === saved.more.length) {
+        saved.moreSpeakers = data.moreSpeakers.map(value => value === null ? null : line(value));
+      }
       // Adding a sentence takes one off this number, so it can't be lower than the list is long.
       saved.skipped = Math.max(saved.skipped, saved.more.length);
     }

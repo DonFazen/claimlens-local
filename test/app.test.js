@@ -1074,3 +1074,14 @@ test('restoring says so when storage is full, and closing the file dialog does n
   app.navigateToHash('#history');
   assert.equal(app.element('#restoreNote').textContent, '');
 });
+
+test('a quote added from the extra sentences after a restore keeps its speaker', async () => {
+  const sender = appWithReports(['Mira said, “' + numbers(1, 10).join(' ') + '”']);
+  const app = appWithReports([]);
+  assert.equal(await restore(app, await backupFrom(sender)), '1 report restored.');
+  app.evaluate('openReport(loadHistory()[0])');
+  app.element('#moreList').listeners.click({ target: { closest: () => ({ dataset: { more: '1' } }) } });
+  const [report] = JSON.parse(app.storage.get(HISTORY));
+  assert.equal(report.claims.at(-1).speaker, 'Mira');
+  assert.deepEqual(report.moreSpeakers, ['Mira']);
+});
