@@ -121,3 +121,13 @@ test('embedded words stay with a negated reporting clause', () => {
   assert.equal(claims[0].text, 'The sign did not say “The garden opens early');
   assert.ok(claims.every(claim => !claim.speaker));
 });
+
+test('a day after the speaker does not become part of the name', () => {
+  for (const tail of ['said Mira Lopez on Tuesday', 'Mira Lopez said on Tuesday']) {
+    checkClaims(`"${first}. ${second}," ${tail}. ${other}.`, [
+      { text: first, quoted: true, speaker: 'Mira Lopez' },
+      { text: second, quoted: true, speaker: 'Mira Lopez' },
+      { text: other },
+    ]);
+  }
+});

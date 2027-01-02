@@ -1085,3 +1085,31 @@ test('a quote added from the extra sentences after a restore keeps its speaker',
   assert.equal(report.claims.at(-1).speaker, 'Mira');
   assert.deepEqual(report.moreSpeakers, ['Mira']);
 });
+
+for (const [tail, named] of [
+  ['said Mira Lopez, the mayor of Springfield', true],
+  ['Mira Lopez told reporters on Tuesday', false],
+]) {
+  test('quotation followed by ' + tail, () => {
+    const app = loadApp();
+    app.element('#claimInput').value = '“The garden has three paths. Two gates face east,” ' + tail + '. The library has six shelves.';
+    app.element('#analyzeBtn').listeners.click();
+    const [report] = JSON.parse(app.storage.get(HISTORY));
+    assert.equal(report.claims.length, 3, 'the reporting clause is not a fourth claim');
+    assert.equal(report.claims[2].text, 'The library has six shelves');
+    assert.ok(report.claims.every(claim => ClaimLensEngine.claimStatus(claim).status === 'UNVERIFIED'));
+    const html = app.element('#claimsList').innerHTML;
+    const markdown = ClaimLensEngine.toMarkdown(report);
+    assert.doesNotMatch(html + markdown, /speaker not identified/);
+    if (named) {
+      assert.deepEqual(report.claims.slice(0, 2).map(c => [c.text, c.speaker]), [
+        ['The garden has three paths', 'Mira Lopez'],
+        ['Two gates face east', 'Mira Lopez'],
+      ]);
+      assert.equal((html.match(/attributed to Mira Lopez/g) || []).length, 2);
+      assert.equal((markdown.match(/Quoted statement: Mira Lopez/g) || []).length, 2);
+    } else {
+      assert.match(report.claims[1].text, /Two gates face east.*Mira Lopez told reporters on Tuesday/);
+    }
+  });
+}

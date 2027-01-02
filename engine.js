@@ -325,10 +325,14 @@
 
   // Recognize simple speech attributions, not an arbitrary sentence containing
   // the word "said". Pronouns do not establish a speaker's identity.
-  const SPEAKER = String.raw`(?:(?:[Tt]he|[Aa]n?)[ \t]+[\p{L}'’-]{1,64}(?:[ \t]+[\p{L}'’-]{1,64}){0,2}|\p{Lu}[\p{L}'’-]{0,63}(?:[ \t]+\p{Lu}[\p{L}'’-]{0,63}){0,3}|[Hh]e|[Ss]he|[Tt]hey|[Ww]e|I)`;
+  const NAME = String.raw`\p{Lu}[\p{L}'’-]{0,63}(?:[ \t]+\p{Lu}[\p{L}'’-]{0,63}){0,3}`;
+  const SPEAKER = String.raw`(?:(?:[Tt]he|[Aa]n?)[ \t]+[\p{L}'’-]{1,64}(?:[ \t]+[\p{L}'’-]{1,64}){0,2}|${NAME}|[Hh]e|[Ss]he|[Tt]hey|[Ww]e|I)`;
   const SAID = String.raw`(?:(${SPEAKER})[ \t]+[Ss]aid|[Ss]aid[ \t]+(${SPEAKER}))`;
   const BEFORE_QUOTE = new RegExp(String.raw`(^|[.!?…\r\n\u2028\u2029])[ \t]*${SAID}[ \t]*(?:[:,][ \t]*)?$`, 'u');
-  const AFTER_QUOTE = new RegExp(String.raw`[ \t]*(?:,[ \t]*)?${SAID}[ \t]*(?:[.!?…]|(?=$|[\r\n\u2028\u2029]))`, 'uy');
+  // Consume only simple qualifiers on the same line, never a following sentence.
+  const ROLE = String.raw`(?:,[ \t]*(?:the|an?)[ \t]+[\p{L}'’-]+(?:[ \t]+(?:of|at|in|for)[ \t]+${NAME})?)`;
+  const WHEN = String.raw`(?:[ \t]+on[ \t]+${NAME})`;
+  const AFTER_QUOTE = new RegExp(String.raw`[ \t]*(?:,[ \t]*)?${SAID}${ROLE}?${WHEN}?[ \t]*(?:[.!?…]|(?=$|[\r\n\u2028\u2029]))`, 'uy');
 
   function claimSentences(text) {
     const sentences = [];
@@ -345,9 +349,13 @@
       // Do not detach an embedded quotation from its surrounding statement.
       if (!leading && !/(?:^|[.!?…:\r\n\u2028\u2029])[ \t]*$/.test(before)) continue;
       if (leading) before = before.slice(0, leading.index + leading[1].length);
-      ordinary(before);
       AFTER_QUOTE.lastIndex = end;
       const trailing = AFTER_QUOTE.exec(text);
+      // If the quotation continues into a clause we can't identify, let the
+      // normal sentence splitter keep the wording together. Don't invent a
+      // speaker label or detach the rest as an independently checkable claim.
+      if (!trailing && !/[.!?…]\s*$/.test(body) && /^[ \t]*(?:,[ \t]*)?[\p{L}\p{N}]/u.test(text.slice(end))) continue;
+      ordinary(before);
       cursor = trailing ? AFTER_QUOTE.lastIndex : end;
       const first = leading && (leading[2] || leading[3]);
       const last = trailing && (trailing[1] || trailing[2]);
