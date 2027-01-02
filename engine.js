@@ -2,7 +2,7 @@
 // whether a claim is true: a claim's status comes only from the sources the reader adds.
 (function (root) {
   const isNode = typeof module !== 'undefined' && module.exports;
-  const { RULES, OPINION, HARD_SIGNS, NAVIGATION } = isNode ? require('./rules.js') : root.ClaimLensRules;
+  const { RULES, OPINION, HARD_SIGNS, NAVIGATION, CREDITS } = isNode ? require('./rules.js') : root.ClaimLensRules;
 
   const MAX_CLAIMS = 8;
   // Sentences kept for the reader to add. More than this could fill the browser's storage.
@@ -292,7 +292,7 @@
     const seen = new Set();
     const candidates = splitSentences(text)
       .map(claimFromSentence)
-      .filter(sentence => !NAVIGATION.test(sentence))
+      .filter(sentence => !NAVIGATION.test(sentence) && !CREDITS.some(pattern => pattern.test(sentence)))
       .filter(sentence => {
         if (wordsIn(sentence).length < MIN_WORDS) return false;
         const key = sentence.replace(/[.!…]+$/, '').toLowerCase();
