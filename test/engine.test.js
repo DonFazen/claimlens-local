@@ -300,6 +300,53 @@ test('comparison keeps changes beyond floating point precision visible', () => {
   assert.deepEqual(compareTexts('1,200.50 percent', '01200.500%').numbers, []);
 });
 
+test('comparison lists an amount when its size, unit, currency or minus sign changed', () => {
+  for (const [original, post, ...numbers] of [
+    ['It cost $5 million.', 'It cost $5 billion.', '$5 billion'],
+    ['It weighs 5 kg.', 'It weighs 5 tons.', '5 tons'],
+    ['Rent rose $5.', 'Rent rose €5.', '€5'],
+    ['Rent rose $5.', 'Rent rose 5.', '5'],
+    ['Rent rose 5.', 'Rent rose $5.', '$5'],
+    ['Rent rose US$5.', 'Rent rose C$5.', 'C$5'],
+    ['It fell to -5 degrees.', 'It fell to 5 degrees.', '5 degrees'],
+    ['It fell to 5 degrees.', 'It fell to minus 5 degrees.', '-5 degrees'],
+    ['They lost $5.', 'They lost -$5 and $-6.', '-$5', '-$6'],
+    ['It was 5°C.', 'It was 5°F.', '5°F'],
+    ['It rose 5 percent.', 'It rose 5 percentage points.', '5 percentage points'],
+    ['The pipe is 5 m long.', 'The pipe is 5M long.', '5M'],
+    ['It weighs 10-20 kg.', 'It weighs 10-20 tons.', '10 tons', '20 tons'],
+    ['It costs $5-10.', 'It costs €5-10.', '€5', '€10'],
+    ['Two million came.', '2 thousand came.', '2 thousand'],
+    ['It took five days.', 'It took 5 weeks.', '5 weeks'],
+    ['Twenty-five came.', '5 came.', '5'],
+    ['Two came.', 'Three came.'],
+    ['It rose 5 percent.', 'It rose 5.', '5'],
+    ['It rose 4%.', 'It rose 5 percent.', '5%'],
+    ['It weighs 4 kg.', 'It weighs 5\u00a0 kg.', '5 kg'],
+    ['It weighs 5t.', 'It weighs 5 kg.', '5 kg'],
+    ['It cost $5 and 10 people came.', '10 people came.'],
+    ['Bring:\n- 5\n- 6 kg', 'Bring:\n- 4\n- 6 kg', '4']
+  ]) assert.deepEqual(compareTexts(original, post).numbers, numbers, `${original} ${post}`);
+});
+
+test('comparison treats other ways to write the same amount as equal', () => {
+  for (const group of [
+    ['$5 million', '$5m', '$5 m', '$5M', '$5,000,000', 'US$5 million', '5 million dollars', '5,000,000 USD', 'a $5-million deal', 'five million dollars'],
+    ['5 million', '5,000,000', '5M', '5m people'],
+    ['$1.5bn', '$1,500 million', '$1,500,000,000'],
+    ['-5 degrees', '−5 degrees', '–5°', 'minus 5 degrees', '-5°C'],
+    ['-$5', '−$5', '$-5', 'minus 5 dollars'],
+    ['10-20 kg', '10–20 kg', '10 to 20 kg', '10 kg to 20 kg', 'between 10 and 20 kg', '10-20 kilograms'],
+    ['5 to 10 million', '5 million to 10 million', '5,000,000-10,000,000'],
+    ['$5-10', '$5 to $10', 'between $5 and 10'],
+    ['5 kg', '5kg', '5-kg', '5 kilos'],
+    ['£5', '5 pounds', '5 GBP'], ['5 lb', '5 pounds'], ['¥5', '5 yen'], ['¥5', '5 yuan'], ['5 €', '€5', 'EUR 5'],
+    ['5 m', '5m', '5 metres'],
+    ['5 kg', '5'], ['5t', '5 tonnes'], ['Type 5T', 'Type 5'], ['5 km/h', '5 kilometres per hour'],
+    ['On 2026-12-30', '30 12 2026'], ['COVID-19', 'Covid 19'], ['10 minus 5', '10 and 5'], ['The 1990s', '1990']
+  ]) for (const original of group) for (const post of group) assert.deepEqual(compareTexts(original, post).numbers, [], `${original} / ${post}`);
+});
+
 test('comparing ignores case, number style and the month of May', () => {
   const same = compareTexts('The town of 2,000 people grew by 5 percent.', 'the town of 2000 people grew by 5%');
   assert.deepEqual(same.numbers, []);
