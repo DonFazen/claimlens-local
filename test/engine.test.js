@@ -694,3 +694,13 @@ test('only reports that are not saved yet are added, and a changed one gets a ne
   assert.equal(added.length, 3);
   assert.equal(new Set(added.map(report => report.id)).size, 3);
 });
+
+test('quote attribution survives links, backups and Markdown without changing the evidence status', () => {
+  const report = savedReport('garden', {}, {}, { quoted: true, speaker: 'Mira' });
+  const linked = fromLinkData(toLinkData(report));
+  assert.equal(linked.claims[0].quoted, true);
+  assert.equal(linked.claims[0].speaker, 'Mira');
+  assert.deepEqual(claimStatus(linked.claims[0]), claimStatus(report.claims[0]));
+  assert.deepEqual(fromBackup(bytesOf(toBackup([report]))), [report]);
+  assert.match(toMarkdown(linked), /Quoted statement: Mira/);
+});
