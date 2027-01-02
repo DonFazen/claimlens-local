@@ -2,7 +2,7 @@
 // whether a claim is true: a claim's status comes only from the sources the reader adds.
 (function (root) {
   const isNode = typeof module !== 'undefined' && module.exports;
-  const { RULES, OPINION, HARD_SIGNS, NAVIGATION } = isNode ? require('./rules.js') : root.ClaimLensRules;
+  const { RULES, OPINION, HARD_SIGNS, NAVIGATION, CREDITS } = isNode ? require('./rules.js') : root.ClaimLensRules;
 
   const MAX_CLAIMS = 8;
   // Sentences kept for the reader to add. More than this could fill the browser's storage.
@@ -63,6 +63,13 @@
   // Flags and hearts often precede a name. Check the first character of each whole emoji.
   const FLAG_OR_HEART = /^[\p{Regional_Indicator}🏳🏴🏁🚩🎌❤♥❣💕💞💓💗💖💘💝💟💔🩷🧡💛💚💙🩵💜🤎🖤🩶🤍]/u;
 
+  // A capital may continue a title ("the U.S. President") or start a new sentence.
+  function continuesTitle(current, piece) {
+    if (/\b(?:Inc|Ltd|Corp|Co)\.$/.test(current)) return /^(?:Chief|CEO|Chair|Director)\b/.test(piece);
+    if (!/(?:^(?:The )?|\b(?:met|joined|called|asked|invited) the )(?:[A-Z]\.){2,}$/.test(current)) return false;
+    return /^(?:President|Senate|Government|House|Secretary|Navy|Supreme Court|Parliament|Department)\b/.test(piece);
+  }
+
   function splitSentences(text) {
     const sentences = [];
     if (emojiRun) {
@@ -75,7 +82,7 @@
       let current = '';
       // A sentence ends at . ! ? or … followed by a space, so 3.5 and example.com stay whole.
       for (const piece of line.split(/(?<=[.!?…]["”’')\]]*)\s+/)) {
-        const carriesOn = TITLE.test(current) ||
+        const carriesOn = TITLE.test(current) || continuesTitle(current, piece) ||
           (/…["”’')\]]*$/.test(current) && /^\p{Ll}/u.test(piece)) ||
           (ABBREVIATION.test(current) && /^[a-z\d]/.test(piece)) ||
           (CLOCK.test(current) && DAY.test(piece)) ||
@@ -373,7 +380,7 @@
     const seen = new Set();
     const candidates = claimSentences(text)
       .map(({ sentence, ...source }) => ({ text: claimFromSentence(sentence), ...source }))
-      .filter(claim => !NAVIGATION.test(claim.text))
+      .filter(({ text }) => !NAVIGATION.test(text) && !CREDITS.some(pattern => pattern.test(text)))
       .filter(({ text }) => {
         if (wordsIn(text).length < MIN_WORDS) return false;
         const key = text.replace(/[.!…]+$/, '').toLowerCase();
@@ -577,13 +584,90 @@
     return whole.replace(/^0+(?=\d)/, '') + (decimal ? '.' + decimal : '');
   }
 
-  function numbersIn(text) {
-    return [...text.matchAll(/(\d[\d,]*(?:\.\d+)?)(\s*%|\s+per ?cent\b)?/gi)].map(([, digits, percent]) =>
-      ({ shown: digits.replace(/,$/, '') + (percent ? '%' : ''), key: numberKey(digits) + (percent ? '%' : '') }));
+  // What can follow a number. Words may be in any case. Symbols may not: "5m" can be metres, "5M" cannot.
+  const LETTER = '[\\p{L}\\p{M}\\p{N}]';
+  const after = ([name, words, symbols]) => ({
+    name, tests: [[words, 'iuy'], [symbols, 'uy']].filter(([source]) => source).map(([source, flags]) => new RegExp(`(?:\\s*|-)(?:${source})(?!${LETTER})`, flags))
+  });
+  const SIZES = [
+    [2, 'hundred'], [3, 'thousand', 'k|K'], [5, 'lakhs?'], [6, 'millions?|mln|mn', 'm|M'], [7, 'crores?'], [9, 'billions?|bn', 'b|B'], [12, 'trillions?|tn', 'T']
+  ].map(after);
+  // A name with a space fits either one: "pounds" can be money or weight, and "degrees" can be Celsius.
+  const UNITS = [
+    ['%', 'per ?cent|%'], ['points', 'percentage points?'],
+    ['$', '(?:US |U\\.S\\. )?dollars?|USD|\\$'], ['€', 'euros?|EUR|€'], ['£', 'GBP|£'], ['£ lb', 'pounds?'], ['¥', 'yen|JPY'], ['CNY', 'yuan|CNY'], ['¥ CNY', '¥'], ['₹', 'rupees?|INR|₹'], ['CAD', 'Canadian dollars?|CAD'], ['AUD', 'Australian dollars?|AUD'], ['cent', 'cents?|¢'],
+    ['mcg', 'micrograms?|mcg|[µμ]g'], ['mg', 'milligrams?|mg'], ['g', 'grams?|grammes?', 'g'], ['kg', 'kilograms?|kilos?|kgs?'], ['tonne', 'tonnes?|metric tons?', 't'], ['ton', 'tons?'], ['oz', 'ounces?|oz'], ['lb', 'lbs?'],
+    ['mm', 'millimet(?:er|re)s?|mm'], ['cm', 'centimet(?:er|re)s?|cm'], ['m', 'met(?:er|re)s?', 'm'], ['km', 'kilomet(?:er|re)s?|kms?'], ['inch', 'inch(?:es)?'], ['ft', 'foot|feet|ft'], ['yard', 'yards?'], ['mile', 'miles?'],
+    ['km/h', 'kilomet(?:er|re)s? (?:per|an) hour|km/h|kmh|kph'], ['mph', 'miles? (?:per|an) hour|mph'],
+    ['ml', 'millilit(?:er|re)s?|ml'], ['l', 'lit(?:er|re)s?', 'l|L'], ['gallon', 'gallons?'],
+    ['second', 'seconds?|secs?'], ['minute', 'minutes?|mins?'], ['hour', 'hours?|hrs?', 'h'], ['day', 'days?'], ['week', 'weeks?'], ['month', 'months?'], ['year', 'years?|yrs?'], ['decade', 'decades?'], ['century', 'century|centuries'],
+    ['° °C °F', 'degrees?|°'], ['°C', '(?:degrees? |°\\s?)?(?:Celsius|centigrade)|(?:degrees? |°\\s?)C'], ['°F', '(?:degrees? |°\\s?)?Fahrenheit|(?:degrees? |°\\s?)F']
+  ].map(after);
+  const CURRENCIES = { us$: '$', usd: '$', c$: 'CAD', ca$: 'CAD', cad: 'CAD', a$: 'AUD', au$: 'AUD', aud: 'AUD', eur: '€', gbp: '£', jpy: '¥', cny: 'CNY', '¥': '¥ CNY', inr: '₹', rs: '₹' };
+  // The dash in 10-20, 2026-12-30 and COVID-19 is not a minus sign, so there must be no letter or number before it.
+  const BEFORE = new RegExp(`(?:(?<!${LETTER}|[)\\]_/%°–−-]|[\\d%°]\\s+)([–−-]|minus\\s+))?((?:(?<!${LETTER})(?:US|CA?|AU?|NZ|HK|S))?\\$\\s?|\\p{Sc}\\s?|(?<!${LETTER})(?:USD|EUR|GBP|JPY|CNY|INR|CAD|AUD|Rs\\.?)\\s?)?((?<=\\p{Sc})[–−-])?$`, 'iu');
+  const NUMBER = new RegExp(`\\d+(?:,\\d+)*(?:\\.\\d+)?|(?<!${LETTER}|['’-])(?:${SMALL_NUMBERS.join('|')})(?!${LETTER}|['’])`, 'giu');
+
+  // The longest size or unit at this place in the text.
+  function readAfter(text, at, list) {
+    let found = { name: '', end: at };
+    for (const { name, tests } of list) for (const test of tests) {
+      test.lastIndex = at;
+      if (test.test(text) && test.lastIndex > found.end) found = { name, end: test.lastIndex };
+    }
+    return found;
+  }
+
+  function withZeros(digits, zeros) {
+    const [whole, fraction = ''] = digits.replaceAll(',', '').split('.');
+    return numberKey(whole + fraction.slice(0, zeros).padEnd(zeros, '0') + '.' + fraction.slice(zeros));
+  }
+
+  // Every number with its minus sign, currency, size and unit, so that "$5m" and "5 million dollars" are the same amount.
+  function amountsIn(text) {
+    const amounts = [...text.matchAll(NUMBER)].map(({ 0: written, index }) => {
+      const [before, minus, currency = '', innerMinus] = text.slice(Math.max(0, index - 30), index).match(BEFORE);
+      const symbol = currency.toLowerCase().replace(/[\s.]/g, '');
+      const money = CURRENCIES[symbol] || symbol;
+      const small = SMALL_NUMBERS.indexOf(written.toLowerCase());
+      const numberEnd = index + written.length;
+      let size = readAfter(text, numberEnd, SIZES);
+      const sizeText = text.slice(numberEnd, size.end);
+      // Without a currency, "5 m" is a length, "5T" is no amount, and "5m" can be a length or a size.
+      if (!money && /^[\s-]\p{L}$|^T$/u.test(sizeText)) size = { name: 0, end: numberEnd };
+      const unit = money ? { name: money, end: size.end } : readAfter(text, size.end, UNITS);
+      return {
+        start: index - before.length, end: unit.end, minus: Boolean(minus || innerMinus), digits: small < 0 ? written : String(small), word: small >= 0,
+        zeros: [size.name || 0], unit: unit.name, metres: sizeText === 'm' && !unit.name, currency, sizeText: text.slice(numberEnd, size.end), unitText: text.slice(size.end, unit.end)
+      };
+    });
+    // In "10 to 20 kg" and "$5-10" the unit counts for both numbers. In "5 to 10 million" the size may.
+    amounts.slice(1).forEach((to, i) => {
+      const from = amounts[i];
+      const gap = text.slice(from.end, to.start);
+      const range = /^[^\S\n]?(?:[–−-]|to)[^\S\n]?$/i.test(gap) || gap === ' and ' && /\bbetween $/i.test(text.slice(Math.max(0, from.start - 9), from.start));
+      if (!range) return;
+      if (to.zeros[0] && !from.zeros[0]) from.zeros.push(to.zeros[0]);
+      if (to.unit && !from.unit) Object.assign(from, { unit: to.unit, currency: to.currency, unitText: to.unitText });
+      else if (from.currency && !to.unit) Object.assign(to, { unit: from.unit, currency: from.currency });
+    });
+    return amounts.map(amount => {
+      const { word, minus, digits, unit, currency, sizeText, unitText } = amount;
+      const values = amount.zeros.map(zeros => (minus ? '-' : '') + withZeros(digits, zeros));
+      const keys = values.flatMap(value => unit.split(' ').map(name => `${value} ${name}`));
+      if (amount.metres) keys.push(`${minus ? '-' : ''}${withZeros(digits, 0)} m`);
+      // "5 kg" and "5" are no difference to report, because the page already marks the word "kg". It does not mark $, % and °.
+      const marked = unit && unit !== '%' && !/[\p{Sc}°]/u.test(currency + unitText);
+      return {
+        word, keys, shown: `${minus ? '-' : ''}${currency}${digits}${sizeText}${unit === '%' ? '%' : unitText}`.replace(/\s+/g, ' '),
+        // What this number also stands for in the original, and what it also accepts there when it is in the post.
+        covers: marked ? values.map(value => `${value} any`) : [], accepts: !unit ? values.map(value => `${value} any`) : marked ? values.map(value => `${value} `) : []
+      };
+    });
   }
 
   // Describes how a post differs from its source: the words that are gone, new or moved, as places in the text,
-  // numbers only in the post, careful words that are gone, and new warning signs. It never says which one is right.
+  // amounts only in the post, careful words that are gone, and new warning signs. It never says which one is right.
   function compareTexts(original, post) {
     const a = compareWords(original);
     const b = compareWords(post);
@@ -616,8 +700,8 @@
       return joined;
     };
 
-    const known = new Set([...numbersIn(original).map(number => number.key), ...a.map(word => SMALL_NUMBERS.indexOf(word.key)).filter(n => n >= 0).map(String)]);
-    const numbers = [...new Map(numbersIn(post).filter(number => !known.has(number.key)).map(number => [number.key, number.shown])).values()];
+    const known = new Set(amountsIn(original).flatMap(({ keys, covers }) => [...keys, ...covers]));
+    const numbers = [...new Map(amountsIn(post).filter(({ word, keys, accepts }) => !word && ![...keys, ...accepts].some(key => known.has(key))).map(({ keys, shown }) => [keys[0], shown])).values()];
     // The first word of a sentence is put in lower case, except "May", which is usually the month.
     const careful = text => new Set((text.replace(/(^|[.!?…]["”’']?\s+|\n\s*)(?!May\b)(\p{Lu})/gu, (all, before, letter) => before + letter.toLowerCase()).match(CAREFUL) || []));
     const still = careful(post);
